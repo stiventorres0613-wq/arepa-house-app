@@ -22,6 +22,12 @@ class _CierreCajaState extends State<CierreCaja> {
   List<Pedido> _pedidosMes = [];
   List<Gasto> _gastos = [];
   List<Ahorro> _ahorros = [];
+  // Total que hay en May hasta el final del mes elegido (abonos − retiros)
+  num _totalMay = 0;
+
+  // Saldo con el que arranca el mes elegido (lo que quedó a favor antes)
+  num _aperturaEfectivo = 0;
+  num _aperturaTransferencia = 0;
 
   bool _faltaTabla = false;
   bool _faltaTablaAhorros = false;
@@ -177,6 +183,13 @@ class _CierreCajaState extends State<CierreCaja> {
       _faltaTablaAhorros = false;
       _ahorros =
           (a as List).map((e) => Ahorro.fromMap(Map<String, dynamic>.from(e))).toList();
+      final todos = await _traerTodo(() => supabase
+          .from('ahorros')
+          .select('id, monto, creado_en')
+          .lt('creado_en', _finMesIso)
+          .order('id', ascending: true));
+      _totalMay = todos.fold<num>(
+          0, (s, e) => s + Ahorro.fromMap(Map<String, dynamic>.from(e)).monto);
     } on PostgrestException catch (e) {
       if (e.code == '42P01') {
         _faltaTablaAhorros = true;
@@ -188,11 +201,86 @@ class _CierreCajaState extends State<CierreCaja> {
       msg = msg.isEmpty ? 'No se pudieron cargar los abonos de May' : msg;
     }
 
+    // ===== Saldo con el que arranca el mes (arrastre de meses anteriores) =====
+    try {
+      await _calcularApertura();
+    } catch (_) {
+      msg = msg.isEmpty ? 'No se pudo calcular el saldo del mes anterior' : msg;
+    }
+
     if (!mounted) return;
     setState(() {
       _error = msg;
       _cargando = false;
     });
+  }
+
+  // Trae todas las filas de una consulta, de 1000 en 1000 (límite de Supabase).
+  Future<List<dynamic>> _traerTodo(
+      PostgrestTransformBuilder<List<Map<String, dynamic>>> Function() consulta) async {
+    const lote = 1000;
+    final todo = <dynamic>[];
+    var desde = 0;
+    while (true) {
+      final filas = await consulta().range(desde, desde + lote - 1);
+      todo.addAll(filas);
+      if (filas.length < lote) break;
+      desde += lote;
+    }
+    return todo;
+  }
+
+  // El mes elegido arranca con: SaldoInicial + ventas − gastos de todos los
+  // meses desde que se empezó a usar el sistema hasta el mes anterior.
+  Future<void> _calcularApertura() async {
+    final partes = SaldoInicial.mes.split('-');
+    final inicioSistema = DateTime(int.parse(partes[0]), int.parse(partes[1]), 1);
+
+    if (_inicioMes.isBefore(inicioSistema)) {
+      _aperturaEfectivo = 0;
+      _aperturaTransferencia = 0;
+      return;
+    }
+
+    num efectivo = SaldoInicial.efectivo;
+    num transferencia = SaldoInicial.transferencia;
+
+    if (_inicioMes.isAfter(inicioSistema)) {
+      final desdeIso = inicioSistema.toUtc().toIso8601String();
+
+      final ventas = await _traerTodo(() => supabase
+          .from('pedidos')
+          .select(
+              'id, mesa, metodo_pago, creado_en, pedido_items ( id, cantidad, precio_unitario )')
+          .eq('estado', 'pagado')
+          .gte('creado_en', desdeIso)
+          .lt('creado_en', _inicioMesIso)
+          .order('id', ascending: true));
+      for (final v in ventas) {
+        final p = Pedido.fromMap(Map<String, dynamic>.from(v));
+        if (p.metodoPago == 'efectivo') efectivo += p.total;
+        if (p.metodoPago == 'transferencia') transferencia += p.total;
+      }
+
+      try {
+        final gastos = await _traerTodo(() => supabase
+            .from('gastos')
+            .select('id, concepto, monto, metodo, creado_en')
+            .gte('creado_en', desdeIso)
+            .lt('creado_en', _inicioMesIso)
+            .order('id', ascending: true));
+        for (final m in gastos) {
+          final g = Gasto.fromMap(Map<String, dynamic>.from(m));
+          if (g.metodo == 'efectivo') efectivo -= g.monto;
+          if (g.metodo == 'transferencia') transferencia -= g.monto;
+        }
+      } on PostgrestException catch (e) {
+        if (e.code != '42P01') rethrow; // sin tabla de gastos = sin gastos
+      }
+    }
+
+    _aperturaEfectivo = efectivo;
+    _aperturaTransferencia = transferencia;
   }
 
   String _explicarError(Object e, String accion) {
@@ -271,6 +359,37 @@ class _CierreCajaState extends State<CierreCaja> {
       setState(() {
         _guardandoAhorro = false;
         _error = _explicarError(e, 'No se pudo guardar el dinero en May');
+      });
+    }
+  }
+
+  Future<void> _sacarDeMay() async {
+    setState(() {
+      _error = '';
+      _mensaje = '';
+    });
+    final valor = await showDialog<int>(
+      context: context,
+      builder: (_) => _DialogoSacar(disponible: _totalMay),
+    );
+    if (valor == null || !mounted) return;
+    setState(() => _guardandoAhorro = true);
+    try {
+      // Un retiro se guarda como un movimiento negativo en "ahorros"
+      await supabase.from('ahorros').insert({'monto': -valor});
+      if (!mounted) return;
+      setState(() {
+        _guardandoAhorro = false;
+        _mensaje = 'Se sacaron ${formatoPesos(valor)} de May';
+      });
+      _cargar();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _guardandoAhorro = false;
+        _error = (e is PostgrestException && e.code == '23514')
+            ? 'La tabla "ahorros" en Supabase no acepta montos negativos. Hay que quitar esa restricción para poder sacar dinero.'
+            : _explicarError(e, 'No se pudo sacar el dinero de May');
       });
     }
   }
@@ -368,11 +487,8 @@ class _CierreCajaState extends State<CierreCaja> {
     final ventasDiaTotal = ventasDiaEfectivo + ventasDiaTransferencia;
     final resultadoDia = ventasDiaTotal - gastoDiaTotal;
 
-    final mesSel =
-        '${_fecha.year}-${_fecha.month.toString().padLeft(2, '0')}';
-    final aplicaSaldo = mesSel == SaldoInicial.mes;
-    final aperturaEfectivo = aplicaSaldo ? SaldoInicial.efectivo : 0;
-    final aperturaTransferencia = aplicaSaldo ? SaldoInicial.transferencia : 0;
+    final aperturaEfectivo = _aperturaEfectivo;
+    final aperturaTransferencia = _aperturaTransferencia;
     final aperturaTotal = aperturaEfectivo + aperturaTransferencia;
 
     final ventasMesTotal = ventasMesEfectivo + ventasMesTransferencia;
@@ -543,9 +659,10 @@ class _CierreCajaState extends State<CierreCaja> {
           _bloque([
             Text('Resumen de $nombreMes',
                 style: Theme.of(context).textTheme.titleMedium),
-            if (aperturaTotal > 0)
+            if (aperturaTotal != 0)
               _filaResumen('Saldo con el que inició el mes',
-                  formatoPesos(aperturaTotal)),
+                  formatoPesos(aperturaTotal),
+                  negativo: aperturaTotal < 0),
             _filaResumen('Ventas del mes', formatoPesos(ventasMesTotal)),
             _filaResumen('Gastos del mes', '− ${formatoPesos(gastoMesTotal)}'),
             _filaResumen('A favor en efectivo', formatoPesos(aFavorEfectivo),
@@ -573,9 +690,25 @@ class _CierreCajaState extends State<CierreCaja> {
                     hintText: 'Ej: 20000'),
               ),
               const SizedBox(height: 8),
-              FilledButton(
-                onPressed: _guardandoAhorro ? null : _agregarAhorro,
-                child: Text(_guardandoAhorro ? 'Guardando...' : 'Poner dinero'),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _guardandoAhorro ? null : _agregarAhorro,
+                      child: Text(
+                          _guardandoAhorro ? 'Guardando...' : 'Poner dinero'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _guardandoAhorro || _totalMay <= 0
+                          ? null
+                          : _sacarDeMay,
+                      child: const Text('Sacar'),
+                    ),
+                  ),
+                ],
               ),
             ] else
               Text('Estás viendo un mes anterior (solo lectura).',
@@ -595,12 +728,19 @@ class _CierreCajaState extends State<CierreCaja> {
                     style: TextStyle(color: scheme.outline)),
               ),
             for (final a in _ahorros)
-              _filaResumen(
-                  DateFormat('dd/MM/yyyy').format(a.creadoEn),
-                  formatoPesos(a.monto)),
+              a.monto < 0
+                  ? _filaResumen(
+                      '${DateFormat('dd/MM/yyyy').format(a.creadoEn)} · Sacado',
+                      '− ${formatoPesos(-a.monto)}',
+                      negativo: true)
+                  : _filaResumen(
+                      DateFormat('dd/MM/yyyy').format(a.creadoEn),
+                      formatoPesos(a.monto)),
             const Divider(),
-            _filaResumen('Guardado en $nombreMes', formatoPesos(ahorroMesTotal),
-                negritas: true),
+            _filaResumen('Movimiento de $nombreMes', formatoPesos(ahorroMesTotal),
+                negativo: ahorroMesTotal < 0),
+            _filaResumen('Total en May', formatoPesos(_totalMay),
+                negritas: true, negativo: _totalMay < 0),
           ]),
         ],
       ),
@@ -799,6 +939,74 @@ class _CierreCajaState extends State<CierreCaja> {
             ),
         ],
       ),
+    );
+  }
+}
+
+// Ventana para elegir cuánto dinero sacar de May.
+class _DialogoSacar extends StatefulWidget {
+  final num disponible;
+  const _DialogoSacar({required this.disponible});
+
+  @override
+  State<_DialogoSacar> createState() => _DialogoSacarState();
+}
+
+class _DialogoSacarState extends State<_DialogoSacar> {
+  final _monto = TextEditingController();
+  String _error = '';
+
+  @override
+  void dispose() {
+    _monto.dispose();
+    super.dispose();
+  }
+
+  void _confirmar() {
+    final valor = (num.tryParse(_monto.text.trim()) ?? 0).round();
+    if (valor <= 0) {
+      return setState(() => _error = 'Escribe un monto válido');
+    }
+    if (valor > widget.disponible) {
+      return setState(() => _error =
+          'En May solo hay ${formatoPesos(widget.disponible)}');
+    }
+    Navigator.of(context).pop(valor);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Sacar dinero de May'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Disponible: ${formatoPesos(widget.disponible)}'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _monto,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: '¿Cuánto vas a sacar?',
+              hintText: 'Ej: 20000',
+              errorText: _error.isEmpty ? null : _error,
+            ),
+            onSubmitted: (_) => _confirmar(),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _confirmar,
+          child: const Text('Sacar'),
+        ),
+      ],
     );
   }
 }

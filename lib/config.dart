@@ -10,9 +10,10 @@ const String supabaseAnonKey =
 // Número de mesas del local
 const int numeroMesas = 5;
 
-// Saldo con el que ARRANCA un mes concreto (formato año-mes).
-// Normalmente cada mes empieza en 0. Este saldo existe solo porque el mes
-// ya había comenzado cuando se empezó a usar el sistema.
+// Saldo con el que arrancó el sistema (formato año-mes).
+// Existe porque el mes ya había comenzado cuando se empezó a usar la app.
+// Los meses siguientes NO empiezan en 0: arrancan con lo que quedó a favor
+// del mes anterior (este saldo + ventas − gastos acumulados desde este mes).
 class SaldoInicial {
   static const String mes = '2026-11'; // año-mes al que aplica
   static const int efectivo = 45500;
