@@ -49,13 +49,11 @@ class _LoginPageState extends State<LoginPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Image.asset('assets/logo.png', height: 110),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Arepa House',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.headlineMedium
-                        ?.copyWith(fontWeight: FontWeight.bold),
+                  // El logo ya trae el nombre, no hace falta repetirlo
+                  Image.asset(
+                    'assets/logo.png',
+                    height: 170,
+                    semanticLabel: 'Arepa House',
                   ),
                   const SizedBox(height: 32),
                   TextField(
