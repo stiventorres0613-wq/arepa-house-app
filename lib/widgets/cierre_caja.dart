@@ -1,14 +1,17 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../caja_calculos.dart';
 import '../config.dart';
 import '../consultas.dart';
 import '../models.dart';
-import '../theme.dart';
+
 import '../utils.dart';
+import 'comunes.dart';
 import 'dialogo_sacar_may.dart';
 import 'tarjeta_pedido_pagado.dart';
 
@@ -35,17 +38,10 @@ class _CierreCajaState extends State<CierreCaja> {
   bool _faltaTabla = false;
   bool _faltaTablaAhorros = false;
   String _error = '';
-  String _mensaje = '';
   bool _cargando = true;
 
   int? _expandidoId;
   int? _gastoExpandidoId;
-
-  // Formulario de gasto
-  final _concepto = TextEditingController();
-  final _monto = TextEditingController();
-  String _metodoGasto = 'efectivo';
-  bool _guardando = false;
 
   // Formulario de May
   final _montoAhorro = TextEditingController();
@@ -58,32 +54,35 @@ class _CierreCajaState extends State<CierreCaja> {
   void initState() {
     super.initState();
     _cargar();
-    _canal = supabase
-        .channel('caja-en-vivo-${DateTime.now().millisecondsSinceEpoch}')
-      ..onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'pedidos',
-          callback: (_) => _recargarPronto())
-      ..onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'gastos',
-          callback: (_) => _recargarPronto())
-      ..onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'ahorros',
-          callback: (_) => _recargarPronto())
-      ..subscribe();
+    _canal =
+        supabase.channel(
+            'caja-en-vivo-${DateTime.now().millisecondsSinceEpoch}',
+          )
+          ..onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'pedidos',
+            callback: (_) => _recargarPronto(),
+          )
+          ..onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'gastos',
+            callback: (_) => _recargarPronto(),
+          )
+          ..onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'ahorros',
+            callback: (_) => _recargarPronto(),
+          )
+          ..subscribe();
   }
 
   @override
   void dispose() {
     _espera?.cancel();
     if (_canal != null) supabase.removeChannel(_canal!);
-    _concepto.dispose();
-    _monto.dispose();
     _montoAhorro.dispose();
     super.dispose();
   }
@@ -124,7 +123,9 @@ class _CierreCajaState extends State<CierreCaja> {
           .lt('creado_en', _finMesIso)
           .order('creado_en', ascending: false);
       _faltaTabla = false;
-      _gastos = g.map((e) => Gasto.fromMap(Map<String, dynamic>.from(e))).toList();
+      _gastos = g
+          .map((e) => Gasto.fromMap(Map<String, dynamic>.from(e)))
+          .toList();
     } on PostgrestException catch (e) {
       if (e.code == '42P01') {
         _faltaTabla = true;
@@ -145,21 +146,25 @@ class _CierreCajaState extends State<CierreCaja> {
           .lt('creado_en', _finMesIso)
           .order('creado_en', ascending: false);
       _faltaTablaAhorros = false;
-      _ahorros =
-          a.map((e) => Ahorro.fromMap(Map<String, dynamic>.from(e))).toList();
-      final todos = await _traerTodo(() => supabase
-          .from('ahorros')
-          .select('id, monto')
-          .lt('creado_en', _finMesIso)
-          .order('id', ascending: true));
-      _totalMay = todos.fold<num>(
-          0, (s, e) => s + (e['monto'] as num? ?? 0));
+      _ahorros = a
+          .map((e) => Ahorro.fromMap(Map<String, dynamic>.from(e)))
+          .toList();
+      final todos = await _traerTodo(
+        () => supabase
+            .from('ahorros')
+            .select('id, monto')
+            .lt('creado_en', _finMesIso)
+            .order('id', ascending: true),
+      );
+      _totalMay = todos.fold<num>(0, (s, e) => s + (e['monto'] as num? ?? 0));
     } on PostgrestException catch (e) {
       if (e.code == '42P01') {
         _faltaTablaAhorros = true;
         _ahorros = [];
       } else {
-        msg = msg.isEmpty ? 'No se pudieron cargar los movimientos de May' : msg;
+        msg = msg.isEmpty
+            ? 'No se pudieron cargar los movimientos de May'
+            : msg;
       }
     } catch (_) {
       msg = msg.isEmpty ? 'No se pudieron cargar los movimientos de May' : msg;
@@ -181,8 +186,8 @@ class _CierreCajaState extends State<CierreCaja> {
 
   // Trae todas las filas de una consulta, de 1000 en 1000 (límite de Supabase).
   Future<List<Map<String, dynamic>>> _traerTodo(
-      PostgrestTransformBuilder<List<Map<String, dynamic>>> Function()
-          consulta) async {
+    PostgrestTransformBuilder<List<Map<String, dynamic>>> Function() consulta,
+  ) async {
     const lote = 1000;
     final todo = <Map<String, dynamic>>[];
     var desde = 0;
@@ -199,8 +204,11 @@ class _CierreCajaState extends State<CierreCaja> {
   // meses desde que se empezó a usar el sistema hasta el mes anterior.
   Future<void> _calcularApertura() async {
     final partes = SaldoInicial.mes.split('-');
-    final inicioSistema =
-        DateTime(int.parse(partes[0]), int.parse(partes[1]), 1);
+    final inicioSistema = DateTime(
+      int.parse(partes[0]),
+      int.parse(partes[1]),
+      1,
+    );
 
     if (_inicioMes.isBefore(inicioSistema)) {
       _aperturaEfectivo = 0;
@@ -226,35 +234,47 @@ class _CierreCajaState extends State<CierreCaja> {
   // aún no existe, se descargan los pedidos y se suman aquí, como antes.
   Future<_Totales> _totalesEntre(DateTime desde, DateTime hasta) async {
     try {
-      final r = await supabase.rpc('resumen_caja', params: {
-        'p_desde': desde.toUtc().toIso8601String(),
-        'p_hasta': hasta.toUtc().toIso8601String(),
-      });
+      final r = await supabase.rpc(
+        'resumen_caja',
+        params: {
+          'p_desde': desde.toUtc().toIso8601String(),
+          'p_hasta': hasta.toUtc().toIso8601String(),
+        },
+      );
       final fila = Map<String, dynamic>.from((r as List).first as Map);
       num n(String k) => (fila[k] as num?) ?? 0;
-      return _Totales(n('ventas_efectivo'), n('ventas_transferencia'),
-          n('gastos_efectivo'), n('gastos_transferencia'));
+      return _Totales(
+        n('ventas_efectivo'),
+        n('ventas_transferencia'),
+        n('gastos_efectivo'),
+        n('gastos_transferencia'),
+      );
     } on PostgrestException catch (e) {
       if (e.code != 'PGRST202') rethrow; // PGRST202 = la función no existe
     }
 
     num vEf = 0, vTr = 0, gEf = 0, gTr = 0;
-    final ventas = await _traerTodo(() => consultaPagados(
+    final ventas = await _traerTodo(
+      () => consultaPagados(
         'id, metodo_pago, creado_en, pedido_items ( id, cantidad, precio_unitario )',
         desde,
-        hasta));
+        hasta,
+      ),
+    );
     for (final v in ventas) {
       final p = Pedido.fromMap(v);
       if (p.metodoPago == 'efectivo') vEf += p.total;
       if (p.metodoPago == 'transferencia') vTr += p.total;
     }
     try {
-      final gastos = await _traerTodo(() => supabase
-          .from('gastos')
-          .select('id, metodo, monto')
-          .gte('creado_en', desde.toUtc().toIso8601String())
-          .lt('creado_en', hasta.toUtc().toIso8601String())
-          .order('id', ascending: true));
+      final gastos = await _traerTodo(
+        () => supabase
+            .from('gastos')
+            .select('id, metodo, monto')
+            .gte('creado_en', desde.toUtc().toIso8601String())
+            .lt('creado_en', hasta.toUtc().toIso8601String())
+            .order('id', ascending: true),
+      );
       for (final g in gastos) {
         final monto = (g['monto'] as num?) ?? 0;
         if (g['metodo'] == 'efectivo') gEf += monto;
@@ -272,8 +292,10 @@ class _CierreCajaState extends State<CierreCaja> {
         return 'Falta crear una tabla en Supabase (ver nota al final).';
       }
       if (e.code == '42501' ||
-          RegExp('row-level security|policy|permission', caseSensitive: false)
-              .hasMatch(e.message)) {
+          RegExp(
+            'row-level security|policy|permission',
+            caseSensitive: false,
+          ).hasMatch(e.message)) {
         return 'La base de datos no permite hacer esto con este usuario. Falta habilitar el permiso en Supabase.';
       }
       return '$accion. Detalle: ${e.message} (código ${e.code})';
@@ -281,10 +303,9 @@ class _CierreCajaState extends State<CierreCaja> {
     return accion;
   }
 
-  void _limpiarAvisos() => setState(() {
-        _error = '';
-        _mensaje = '';
-      });
+  // Avisos flotantes: se ven aunque el usuario esté abajo en la lista
+  void _ok(String texto) => avisar(context, texto);
+  void _falla(String texto) => avisar(context, texto, error: true);
 
   Future<bool> _confirmar(String texto, String boton) async {
     final ok = await showDialog<bool>(
@@ -293,10 +314,13 @@ class _CierreCajaState extends State<CierreCaja> {
         content: Text(texto),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('No')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('No'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true), child: Text(boton)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(boton),
+          ),
         ],
       ),
     );
@@ -304,86 +328,65 @@ class _CierreCajaState extends State<CierreCaja> {
   }
 
   Future<void> _agregarGasto() async {
-    _limpiarAvisos();
-    final valor = leerMonto(_monto.text);
-    if (_concepto.text.trim().isEmpty) {
-      return setState(() => _error = 'Escribe en qué fue el gasto');
-    }
-    if (valor <= 0) {
-      return setState(() => _error = 'Escribe un monto válido');
-    }
-    setState(() => _guardando = true);
+    final gasto = await showDialog<_NuevoGasto>(
+      context: context,
+      builder: (_) => const _DialogoGasto(),
+    );
+    if (gasto == null || !mounted) return;
     try {
       await supabase.from('gastos').insert({
-        'concepto': _concepto.text.trim(),
-        'monto': valor,
-        'metodo': _metodoGasto,
+        'concepto': gasto.concepto,
+        'monto': gasto.monto,
+        'metodo': gasto.metodo,
       });
       if (!mounted) return;
-      setState(() {
-        _guardando = false;
-        _mensaje = 'Gasto de ${formatoPesos(valor)} registrado';
-        _concepto.clear();
-        _monto.clear();
-        _metodoGasto = 'efectivo';
-      });
+      _ok('Gasto de ${formatoPesos(gasto.monto)} registrado');
       _cargar();
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _guardando = false;
-        _error = _explicarError(e, 'No se pudo guardar el gasto');
-      });
+      _falla(_explicarError(e, 'No se pudo guardar el gasto'));
     }
   }
 
   Future<void> _borrarGasto(Gasto g) async {
-    _limpiarAvisos();
     final ok = await _confirmar(
-        '¿Borrar el gasto "${g.concepto}" de ${formatoPesos(g.monto)}?',
-        'Borrar');
+      '¿Borrar el gasto "${g.concepto}" de ${formatoPesos(g.monto)}?',
+      'Borrar',
+    );
     if (!ok) return;
     try {
       await borrarFila('gastos', g.id);
       if (!mounted) return;
-      setState(() {
-        _gastoExpandidoId = null;
-        _mensaje = 'Gasto "${g.concepto}" borrado';
-      });
+      setState(() => _gastoExpandidoId = null);
+      _ok('Gasto "${g.concepto}" borrado');
       _cargar();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = _explicarError(e, 'No se pudo borrar el gasto'));
+      _falla(_explicarError(e, 'No se pudo borrar el gasto'));
     }
   }
 
   Future<void> _agregarAhorro() async {
-    _limpiarAvisos();
     final valor = leerMonto(_montoAhorro.text);
-    if (valor <= 0) {
-      return setState(() => _error = 'Escribe un monto válido para May');
-    }
+    if (valor <= 0) return _falla('Escribe un monto válido para May');
     setState(() => _guardandoAhorro = true);
     try {
       await supabase.from('ahorros').insert({'monto': valor});
       if (!mounted) return;
       setState(() {
         _guardandoAhorro = false;
-        _mensaje = 'Se guardaron ${formatoPesos(valor)} en May';
         _montoAhorro.clear();
       });
+      _ok('Se guardaron ${formatoPesos(valor)} en May');
       _cargar();
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _guardandoAhorro = false;
-        _error = _explicarError(e, 'No se pudo guardar el dinero en May');
-      });
+      setState(() => _guardandoAhorro = false);
+      _falla(_explicarError(e, 'No se pudo guardar el dinero en May'));
     }
   }
 
   Future<void> _sacarDeMay() async {
-    _limpiarAvisos();
     final valor = await showDialog<int>(
       context: context,
       builder: (_) => DialogoSacarMay(disponible: _totalMay),
@@ -403,38 +406,39 @@ class _CierreCajaState extends State<CierreCaja> {
         _guardandoAhorro = false;
         _totalMay -= valor;
         _ahorros.insert(0, Ahorro.fromMap(fila));
-        _mensaje =
-            'Se sacaron ${formatoPesos(valor)} de May. Quedan ${formatoPesos(_totalMay)}';
       });
+      _ok(
+        'Se sacaron ${formatoPesos(valor)} de May. Quedan ${formatoPesos(_totalMay)}',
+      );
       _cargar();
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _guardandoAhorro = false;
-        _error = (e is PostgrestException && e.code == '23514')
+      setState(() => _guardandoAhorro = false);
+      _falla(
+        (e is PostgrestException && e.code == '23514')
             ? 'La tabla "ahorros" en Supabase no acepta montos negativos. Hay que quitar esa restricción para poder sacar dinero.'
-            : _explicarError(e, 'No se pudo sacar el dinero de May');
-      });
+            : _explicarError(e, 'No se pudo sacar el dinero de May'),
+      );
     }
   }
 
   Future<void> _borrarAhorro(Ahorro a) async {
-    _limpiarAvisos();
     final que = a.monto < 0
         ? 'el retiro de ${formatoPesos(-a.monto)}'
         : 'el abono de ${formatoPesos(a.monto)}';
     final ok = await _confirmar(
-        '¿Borrar $que del ${DateFormat('dd/MM/yyyy').format(a.creadoEn)} en May?',
-        'Borrar');
+      '¿Borrar $que del ${DateFormat('dd/MM/yyyy').format(a.creadoEn)} en May?',
+      'Borrar',
+    );
     if (!ok) return;
     try {
       await borrarFila('ahorros', a.id);
       if (!mounted) return;
-      setState(() => _mensaje = 'Movimiento de May borrado');
+      _ok('Movimiento de May borrado');
       _cargar();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = _explicarError(e, 'No se pudo borrar el movimiento'));
+      _falla(_explicarError(e, 'No se pudo borrar el movimiento'));
     }
   }
 
@@ -457,6 +461,7 @@ class _CierreCajaState extends State<CierreCaja> {
     }
   }
 
+  // La caja se divide en 3 pestañas para que cada parte quepa en la pantalla
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -469,256 +474,298 @@ class _CierreCajaState extends State<CierreCaja> {
       horaCorte: horaCorteGastos,
     );
 
-    final ahora = DateTime.now();
-    final esHoy = _fecha.year == ahora.year &&
-        _fecha.month == ahora.month &&
-        _fecha.day == ahora.day;
-    final esMesActual = _esMesActual;
-    final ahorroMesTotal = _ahorros.fold<num>(0, (s, a) => s + a.monto);
-    final tituloDia = esHoy ? 'Hoy' : capitalizar(diaLargo(_fecha));
-    final nombreMes = capitalizar(mesLargo(_fecha));
-    final horaCorte = horaCorta(DateTime(2000, 1, 1, horaCorteGastos));
-
-    return RefreshIndicator(
-      onRefresh: _cargar,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+    return DefaultTabController(
+      length: 3,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Caja', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 10),
-
-          // Selector de día
-          Row(
-            children: [
-              const Text('Ver el día'),
-              const SizedBox(width: 12),
-              Expanded(
-                child: OutlinedButton.icon(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: Row(
+              children: [
+                Text('Caja', style: Theme.of(context).textTheme.titleLarge),
+                const Spacer(),
+                OutlinedButton.icon(
                   onPressed: _elegirFecha,
                   icon: const Icon(Icons.calendar_today, size: 18),
                   label: Text(DateFormat('dd/MM/yyyy').format(_fecha)),
                 ),
-              ),
+              ],
+            ),
+          ),
+          if (_error.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text(_error, style: TextStyle(color: scheme.error)),
+            ),
+          if (_cargando) const LinearProgressIndicator(minHeight: 2),
+          const TabBar(
+            tabs: [
+              Tab(text: 'Día'),
+              Tab(text: 'Mes'),
+              Tab(text: 'May'),
             ],
           ),
-          const SizedBox(height: 10),
-
-          if (_error.isNotEmpty)
-            Text(_error, style: TextStyle(color: scheme.error)),
-          if (_mensaje.isNotEmpty)
-            Text(_mensaje,
-                style: const TextStyle(
-                    color: Color(0xFF2E7D32), fontWeight: FontWeight.w600)),
-          if (_cargando)
-            const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(child: CircularProgressIndicator())),
-
-          // ===== Resumen del día =====
-          _bloque([
-            Text(tituloDia, style: Theme.of(context).textTheme.titleMedium),
-            _filaResumen('Ventas en efectivo',
-                formatoPesos(r.ventasDiaEfectivoNeto),
-                negativo: r.ventasDiaEfectivoNeto < 0),
-            _filaResumen('Ventas en transferencia',
-                formatoPesos(r.ventasDiaTransferenciaNeto),
-                negativo: r.ventasDiaTransferenciaNeto < 0),
-            _filaResumen('Ventas del día', formatoPesos(r.ventasDiaTotal)),
-            _filaResumen('Gastos del día', '− ${formatoPesos(r.gastoDiaTotal)}'),
-            const Divider(),
-            _filaResumen('Resultado del día', formatoPesos(r.resultadoDia),
-                negritas: true, negativo: r.resultadoDia < 0),
-            if (r.resultadoDia < 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  'Ese día no se vendió lo suficiente para cubrir los gastos. La diferencia se descuenta del dinero del mes.',
-                  style: TextStyle(fontSize: 12, color: scheme.outline),
-                ),
-              ),
-          ]),
-
-          const SizedBox(height: 16),
-          Text('Pedidos del día (${r.pedidosDelDia.length})',
-              style: Theme.of(context).textTheme.titleMedium),
-          if (r.pedidosDelDia.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 6),
-              child: Text('No hubo pedidos pagados ese día'),
-            ),
-          for (final p in r.pedidosDelDia)
-            TarjetaPedidoPagado(
-              pedido: p,
-              abierto: _expandidoId == p.id,
-              onTap: () => setState(
-                  () => _expandidoId = _expandidoId == p.id ? null : p.id),
-            ),
-
-          const SizedBox(height: 16),
-
-          // ===== Registrar gasto (solo mes actual) =====
-          if (esMesActual) ...[
-            Text('Registrar gasto',
-                style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _concepto,
-              maxLength: 120,
-              decoration: const InputDecoration(
-                labelText: 'En qué fue el gasto',
-                hintText: 'Ej: Sueldo trabajadores',
-                counterText: '',
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _monto,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(
-                  labelText: 'Monto', hintText: 'Ej: 50000'),
-            ),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              initialValue: _metodoGasto,
-              decoration:
-                  const InputDecoration(labelText: '¿De dónde sale el dinero?'),
-              items: [
-                for (final m in metodosPago.entries)
-                  DropdownMenuItem(value: m.key, child: Text(m.value)),
+          Expanded(
+            child: TabBarView(
+              children: [
+                _pestana(_vistaDia(r)),
+                _pestana(_vistaMes(r)),
+                _pestana(_vistaMay()),
               ],
-              onChanged: (v) => setState(() => _metodoGasto = v ?? 'efectivo'),
             ),
-            const SizedBox(height: 8),
-            FilledButton(
-              onPressed: _guardando ? null : _agregarGasto,
-              child: Text(_guardando ? 'Guardando...' : 'Registrar gasto'),
-            ),
-          ] else
-            Text('Estás viendo un mes anterior (solo lectura).',
-                style: TextStyle(color: scheme.outline)),
-
-          if (_faltaTabla)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Para registrar gastos primero hay que crear la tabla "gastos" en Supabase.',
-                style: TextStyle(color: scheme.error),
-              ),
-            ),
-
-          const SizedBox(height: 16),
-
-          // ===== Gastos del día (desde la hora de corte) =====
-          Text('Gastos del día (${r.gastosDiaNoche.length})',
-              style: Theme.of(context).textTheme.titleMedium),
-          if (!_faltaTabla && r.gastosDiaNoche.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 6),
-              child: Text('No hubo gastos de la tarde/noche ese día'),
-            ),
-          for (final g in r.gastosDiaNoche) _filaGasto(g, esMesActual),
-
-          // ===== Gastos de la mañana (van a generales) =====
-          if (r.gastosDiaManana.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text('Gastos de la mañana → generales (${r.gastosDiaManana.length})',
-                style: Theme.of(context).textTheme.titleMedium),
-            Padding(
-              padding: const EdgeInsets.only(top: 2, bottom: 2),
-              child: Text(
-                'Registrados antes de las $horaCorte. Se descuentan del mes, no del resultado del día.',
-                style: TextStyle(fontSize: 12, color: scheme.outline),
-              ),
-            ),
-            for (final g in r.gastosDiaManana) _filaGasto(g, esMesActual),
-          ],
-
-          const SizedBox(height: 16),
-
-          // ===== Resumen del mes =====
-          _bloque([
-            Text('Resumen de $nombreMes',
-                style: Theme.of(context).textTheme.titleMedium),
-            if (r.aperturaTotal != 0)
-              _filaResumen('Saldo con el que inició el mes',
-                  formatoPesos(r.aperturaTotal),
-                  negativo: r.aperturaTotal < 0),
-            _filaResumen('Ventas del mes', formatoPesos(r.ventasMesTotal)),
-            _filaResumen('Gastos del mes', '− ${formatoPesos(r.gastoMesTotal)}'),
-            _filaResumen('A favor en efectivo', formatoPesos(r.aFavorEfectivo),
-                negativo: r.aFavorEfectivo < 0),
-            _filaResumen(
-                'A favor en transferencia', formatoPesos(r.aFavorTransferencia),
-                negativo: r.aFavorTransferencia < 0),
-            const Divider(),
-            _filaResumen('Dinero a favor del mes', formatoPesos(r.aFavorMesTotal),
-                negritas: true, negativo: r.aFavorMesTotal < 0),
-          ]),
-
-          const SizedBox(height: 16),
-
-          // ===== May =====
-          _bloque([
-            Text('May', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 4),
-            if (esMesActual) ...[
-              TextField(
-                controller: _montoAhorro,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                    labelText: 'Poner dinero (efectivo)',
-                    hintText: 'Ej: 20000'),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: _guardandoAhorro ? null : _agregarAhorro,
-                      child: Text(
-                          _guardandoAhorro ? 'Guardando...' : 'Poner dinero'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: _guardandoAhorro || _totalMay <= 0
-                          ? null
-                          : _sacarDeMay,
-                      child: const Text('Sacar'),
-                    ),
-                  ),
-                ],
-              ),
-            ] else
-              Text('Estás viendo un mes anterior (solo lectura).',
-                  style: TextStyle(color: scheme.outline)),
-            if (_faltaTablaAhorros)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'Para usar May primero hay que crear la tabla "ahorros" en Supabase.',
-                  style: TextStyle(color: scheme.error),
-                ),
-              ),
-            if (!_faltaTablaAhorros && _ahorros.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text('No hay movimientos este mes',
-                    style: TextStyle(color: scheme.outline)),
-              ),
-            for (final a in _ahorros) _filaAhorro(a, esMesActual),
-            const Divider(),
-            _filaResumen('Movimiento de $nombreMes', formatoPesos(ahorroMesTotal),
-                negativo: ahorroMesTotal < 0),
-            _filaResumen('Total en May', formatoPesos(_totalMay),
-                negritas: true, negativo: _totalMay < 0),
-          ]),
+          ),
         ],
       ),
     );
+  }
+
+  Widget _pestana(List<Widget> hijos) => RefreshIndicator(
+    onRefresh: _cargar,
+    child: ListView(padding: const EdgeInsets.all(16), children: hijos),
+  );
+
+  bool get _esHoy {
+    final ahora = DateTime.now();
+    return _fecha.year == ahora.year &&
+        _fecha.month == ahora.month &&
+        _fecha.day == ahora.day;
+  }
+
+  List<Widget> _vistaDia(ResumenCaja r) {
+    final scheme = Theme.of(context).colorScheme;
+    final titulos = Theme.of(context).textTheme;
+    final tituloDia = _esHoy ? 'Hoy' : capitalizar(diaLargo(_fecha));
+    // "5:00 p. m." (sin el cero adelante)
+    final horaCorte = DateFormat(
+      'h:mm a',
+      'es_CO',
+    ).format(DateTime(2000, 1, 1, horaCorteGastos));
+    return [
+      _bloque([
+        Text(tituloDia, style: titulos.titleMedium),
+        _filaResumen(
+          'Ventas en efectivo',
+          formatoPesos(r.ventasDiaEfectivoNeto),
+          negativo: r.ventasDiaEfectivoNeto < 0,
+        ),
+        _filaResumen(
+          'Ventas en transferencia',
+          formatoPesos(r.ventasDiaTransferenciaNeto),
+          negativo: r.ventasDiaTransferenciaNeto < 0,
+        ),
+        _filaResumen('Ventas del día', formatoPesos(r.ventasDiaTotal)),
+        _filaResumen('Gastos del día', '− ${formatoPesos(r.gastoDiaTotal)}'),
+        const Divider(),
+        _filaResumen(
+          'Resultado del día',
+          formatoPesos(r.resultadoDia),
+          negritas: true,
+          negativo: r.resultadoDia < 0,
+        ),
+        if (r.resultadoDia < 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Ese día no se vendió lo suficiente para cubrir los gastos. La diferencia se descuenta del dinero del mes.',
+              style: TextStyle(fontSize: 13, color: scheme.outline),
+            ),
+          ),
+      ]),
+      const SizedBox(height: 12),
+      if (_esMesActual)
+        FilledButton.icon(
+          onPressed: _faltaTabla ? null : _agregarGasto,
+          icon: const Icon(Icons.add),
+          label: const Text('Registrar gasto'),
+        )
+      else
+        Text(
+          'Estás viendo un mes anterior (solo lectura).',
+          style: TextStyle(color: scheme.outline),
+        ),
+      if (_faltaTabla)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'Para registrar gastos primero hay que crear la tabla "gastos" en Supabase.',
+            style: TextStyle(color: scheme.error),
+          ),
+        ),
+      const SizedBox(height: 16),
+      Text(
+        'Pedidos del día (${r.pedidosDelDia.length})',
+        style: titulos.titleMedium,
+      ),
+      if (r.pedidosDelDia.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 6),
+          child: Text('No hubo pedidos pagados ese día'),
+        ),
+      for (final p in r.pedidosDelDia)
+        TarjetaPedidoPagado(
+          pedido: p,
+          abierto: _expandidoId == p.id,
+          onTap: () =>
+              setState(() => _expandidoId = _expandidoId == p.id ? null : p.id),
+        ),
+      const SizedBox(height: 16),
+      Text(
+        'Gastos del día (${r.gastosDiaNoche.length})',
+        style: titulos.titleMedium,
+      ),
+      if (!_faltaTabla && r.gastosDiaNoche.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text('No hubo gastos desde las $horaCorte ese día'),
+        ),
+      for (final g in r.gastosDiaNoche) _filaGasto(g, _esMesActual),
+      if (r.gastosDiaManana.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        Text(
+          'Gastos de la mañana → generales (${r.gastosDiaManana.length})',
+          style: titulos.titleMedium,
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 2),
+          child: Text(
+            'Registrados antes de las $horaCorte: se descuentan del mes, no del resultado del día.',
+            style: TextStyle(fontSize: 13, color: scheme.outline),
+          ),
+        ),
+        for (final g in r.gastosDiaManana) _filaGasto(g, _esMesActual),
+      ],
+    ];
+  }
+
+  List<Widget> _vistaMes(ResumenCaja r) {
+    final titulos = Theme.of(context).textTheme;
+    final nombreMes = capitalizar(mesLargo(_fecha));
+    return [
+      _bloque([
+        Text('Resumen de $nombreMes', style: titulos.titleMedium),
+        if (r.aperturaTotal != 0)
+          _filaResumen(
+            'Saldo con el que inició el mes',
+            formatoPesos(r.aperturaTotal),
+            negativo: r.aperturaTotal < 0,
+          ),
+        _filaResumen('Ventas del mes', formatoPesos(r.ventasMesTotal)),
+        _filaResumen('Gastos del mes', '− ${formatoPesos(r.gastoMesTotal)}'),
+        _filaResumen(
+          'A favor en efectivo',
+          formatoPesos(r.aFavorEfectivo),
+          negativo: r.aFavorEfectivo < 0,
+        ),
+        _filaResumen(
+          'A favor en transferencia',
+          formatoPesos(r.aFavorTransferencia),
+          negativo: r.aFavorTransferencia < 0,
+        ),
+        const Divider(),
+        _filaResumen(
+          'Dinero a favor del mes',
+          formatoPesos(r.aFavorMesTotal),
+          negritas: true,
+          negativo: r.aFavorMesTotal < 0,
+        ),
+      ]),
+      const SizedBox(height: 16),
+      Text('Gastos del mes (${_gastos.length})', style: titulos.titleMedium),
+      if (_gastos.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 6),
+          child: Text('No hay gastos este mes'),
+        ),
+      for (final g in _gastos) _filaGasto(g, _esMesActual),
+    ];
+  }
+
+  List<Widget> _vistaMay() {
+    final scheme = Theme.of(context).colorScheme;
+    final nombreMes = capitalizar(mesLargo(_fecha));
+    final ahorroMesTotal = _ahorros.fold<num>(0, (s, a) => s + a.monto);
+    return [
+      _bloque([
+        Text('Total en May', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text(
+          formatoPesos(_totalMay),
+          style: TextStyle(
+            fontSize: 30,
+            fontWeight: FontWeight.bold,
+            color: _totalMay < 0 ? scheme.error : scheme.primary,
+          ),
+        ),
+      ]),
+      const SizedBox(height: 12),
+      if (_esMesActual) ...[
+        TextField(
+          controller: _montoAhorro,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: const InputDecoration(
+            labelText: 'Poner dinero (efectivo)',
+            hintText: 'Ej: 20000',
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton(
+                onPressed: _guardandoAhorro ? null : _agregarAhorro,
+                child: Text(_guardandoAhorro ? 'Guardando...' : 'Poner dinero'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _guardandoAhorro || _totalMay <= 0
+                    ? null
+                    : _sacarDeMay,
+                child: const Text('Sacar'),
+              ),
+            ),
+          ],
+        ),
+      ] else
+        Text(
+          'Estás viendo un mes anterior (solo lectura).',
+          style: TextStyle(color: scheme.outline),
+        ),
+      if (_faltaTablaAhorros)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'Para usar May primero hay que crear la tabla "ahorros" en Supabase.',
+            style: TextStyle(color: scheme.error),
+          ),
+        ),
+      const SizedBox(height: 16),
+      _bloque([
+        Text(
+          'Movimientos de $nombreMes',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        if (!_faltaTablaAhorros && _ahorros.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'No hay movimientos este mes',
+              style: TextStyle(color: scheme.outline),
+            ),
+          ),
+        for (final a in _ahorros) _filaAhorro(a, _esMesActual),
+        const Divider(),
+        _filaResumen(
+          'Movimiento del mes',
+          formatoPesos(ahorroMesTotal),
+          negritas: true,
+          negativo: ahorroMesTotal < 0,
+        ),
+      ]),
+    ];
   }
 
   Widget _bloque(List<Widget> hijos) {
@@ -733,8 +780,12 @@ class _CierreCajaState extends State<CierreCaja> {
     );
   }
 
-  Widget _filaResumen(String etiqueta, String valor,
-      {bool negritas = false, bool negativo = false}) {
+  Widget _filaResumen(
+    String etiqueta,
+    String valor, {
+    bool negritas = false,
+    bool negativo = false,
+  }) {
     final estilo = TextStyle(
       fontWeight: negritas ? FontWeight.bold : FontWeight.normal,
       color: negativo ? Theme.of(context).colorScheme.error : null,
@@ -755,8 +806,11 @@ class _CierreCajaState extends State<CierreCaja> {
   Widget _filaAhorro(Ahorro a, bool editable) {
     final fecha = DateFormat('dd/MM/yyyy').format(a.creadoEn);
     final fila = a.monto < 0
-        ? _filaResumen('$fecha · Sacado', '− ${formatoPesos(-a.monto)}',
-            negativo: true)
+        ? _filaResumen(
+            '$fecha · Sacado',
+            '− ${formatoPesos(-a.monto)}',
+            negativo: true,
+          )
         : _filaResumen(fecha, formatoPesos(a.monto));
     if (!editable) return fila;
     return Row(
@@ -790,36 +844,32 @@ class _CierreCajaState extends State<CierreCaja> {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(g.concepto,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w600)),
+                        child: Text(
+                          g.concepto,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
                       ),
-                      Text(diaCorto(g.creadoEn),
-                          style: const TextStyle(
-                              fontSize: 12, color: Colors.white70)),
+                      Text(
+                        diaCorto(g.creadoEn),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Colors.white70,
+                        ),
+                      ),
                       const SizedBox(width: 8),
-                      Text('− ${formatoPesos(g.monto)}',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: Theme.of(context).colorScheme.error)),
+                      Text(
+                        '− ${formatoPesos(g.monto)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
                       const SizedBox(width: 6),
                       Icon(abierto ? Icons.expand_less : Icons.expand_more),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: colorEstado(g.metodo)),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(metodo, style: const TextStyle(fontSize: 12)),
-                    ],
-                  ),
+                  const SizedBox(height: 6),
+                  Etiqueta.de(g.metodo),
                 ],
               ),
             ),
@@ -832,8 +882,10 @@ class _CierreCajaState extends State<CierreCaja> {
                   Expanded(
                     child: Text(
                       '${capitalizar(diaLargo(g.creadoEn))} · ${horaCorta(g.creadoEn)} · $metodo',
-                      style:
-                          const TextStyle(fontSize: 12, color: Colors.white70),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Colors.white70,
+                      ),
                     ),
                   ),
                   if (editable)
@@ -842,8 +894,8 @@ class _CierreCajaState extends State<CierreCaja> {
                       icon: const Icon(Icons.delete_outline, size: 18),
                       label: const Text('Borrar'),
                       style: TextButton.styleFrom(
-                          foregroundColor:
-                              Theme.of(context).colorScheme.error),
+                        foregroundColor: Theme.of(context).colorScheme.error,
+                      ),
                     ),
                 ],
               ),
@@ -859,6 +911,110 @@ class _Totales {
   final num ventasTransferencia;
   final num gastosEfectivo;
   final num gastosTransferencia;
-  _Totales(this.ventasEfectivo, this.ventasTransferencia, this.gastosEfectivo,
-      this.gastosTransferencia);
+  _Totales(
+    this.ventasEfectivo,
+    this.ventasTransferencia,
+    this.gastosEfectivo,
+    this.gastosTransferencia,
+  );
+}
+
+class _NuevoGasto {
+  final String concepto;
+  final int monto;
+  final String metodo;
+  _NuevoGasto(this.concepto, this.monto, this.metodo);
+}
+
+// Ventana para registrar un gasto. Devuelve el gasto (o null si se cancela).
+class _DialogoGasto extends StatefulWidget {
+  const _DialogoGasto();
+
+  @override
+  State<_DialogoGasto> createState() => _DialogoGastoState();
+}
+
+class _DialogoGastoState extends State<_DialogoGasto> {
+  final _concepto = TextEditingController();
+  final _monto = TextEditingController();
+  String _metodo = 'efectivo';
+  String _error = '';
+
+  @override
+  void dispose() {
+    _concepto.dispose();
+    _monto.dispose();
+    super.dispose();
+  }
+
+  void _guardar() {
+    final concepto = _concepto.text.trim();
+    final monto = leerMonto(_monto.text);
+    if (concepto.isEmpty) {
+      return setState(() => _error = 'Escribe en qué fue el gasto');
+    }
+    if (monto <= 0) return setState(() => _error = 'Escribe un monto válido');
+    Navigator.of(context).pop(_NuevoGasto(concepto, monto, _metodo));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Registrar gasto'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _concepto,
+              autofocus: true,
+              maxLength: 120,
+              decoration: const InputDecoration(
+                labelText: 'En qué fue el gasto',
+                hintText: 'Ej: Sueldo trabajadores',
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _monto,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Monto',
+                hintText: 'Ej: 50000',
+              ),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              initialValue: _metodo,
+              decoration: const InputDecoration(
+                labelText: '¿De dónde sale el dinero?',
+              ),
+              items: [
+                for (final m in metodosPago.entries)
+                  DropdownMenuItem(value: m.key, child: Text(m.value)),
+              ],
+              onChanged: (v) => setState(() => _metodo = v ?? 'efectivo'),
+            ),
+            if (_error.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(onPressed: _guardar, child: const Text('Guardar')),
+      ],
+    );
+  }
 }

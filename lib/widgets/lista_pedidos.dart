@@ -4,14 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../consultas.dart';
 import '../models.dart';
-import '../theme.dart';
 import '../utils.dart';
+import 'comunes.dart';
 import 'editar_pedido.dart';
-
-const _etiquetas = {
-  'sin_entregar': 'Sin entregar',
-  'entregado': 'Entregado',
-};
 
 const _campos =
     'id, mesa, estado, creado_en, pedido_items (id, cantidad, nota, precio_unitario, productos ( nombre ))';
@@ -135,8 +130,9 @@ class _ListaPedidosState extends State<ListaPedidos> {
     } catch (e) {
       _cargar();
       if (mounted) {
-        setState(() => _error =
-            'No se pudo actualizar el pedido. Puede que alguien más ya lo haya cobrado o cancelado.');
+        avisar(context,
+            'No se pudo actualizar el pedido. Puede que alguien más ya lo haya cobrado o cancelado.',
+            error: true);
       }
     }
   }
@@ -168,14 +164,21 @@ class _ListaPedidosState extends State<ListaPedidos> {
         },
         siEstaEn: ['sin_entregar', 'entregado'],
       );
-      if (mounted) setState(_reiniciarCobro);
+      if (mounted) {
+        setState(_reiniciarCobro);
+        avisar(context,
+            'Mesa ${p.mesa} cobrada: ${formatoPesos(p.total)} en $metodo');
+      }
       _cargar();
     } catch (e) {
       _cargar();
       if (mounted) {
-        setState(() => _error = (e is PostgrestException && e.code == '42501')
-            ? 'No se registró el pago: el pedido ya no está abierto (quizás alguien más lo cobró).'
-            : 'No se pudo registrar el pago. Revisa el internet e intenta de nuevo.');
+        avisar(
+            context,
+            (e is PostgrestException && e.code == '42501')
+                ? 'No se registró el pago: el pedido ya no está abierto (quizás alguien más lo cobró).'
+                : 'No se pudo registrar el pago. Revisa el internet e intenta de nuevo.',
+            error: true);
       }
     }
   }
@@ -272,13 +275,10 @@ class _ListaPedidosState extends State<ListaPedidos> {
                       Icon(abierto ? Icons.expand_less : Icons.expand_more),
                     ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 6),
                   Row(
                     children: [
-                      _punto(p.estado),
-                      const SizedBox(width: 6),
-                      Text(_etiquetas[p.estado] ?? p.estado,
-                          style: const TextStyle(fontSize: 12)),
+                      Etiqueta.de(p.estado),
                       if (!abierto) ...[
                         const SizedBox(width: 10),
                         Expanded(
@@ -286,7 +286,7 @@ class _ListaPedidosState extends State<ListaPedidos> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                  fontSize: 12, color: Colors.white70)),
+                                  fontSize: 13, color: Colors.white70)),
                         ),
                       ],
                     ],
@@ -483,11 +483,4 @@ class _ListaPedidosState extends State<ListaPedidos> {
     final ahora = DateTime.now();
     return creado.isBefore(DateTime(ahora.year, ahora.month, ahora.day));
   }
-
-  Widget _punto(String? clave) => Container(
-        width: 10,
-        height: 10,
-        decoration:
-            BoxDecoration(shape: BoxShape.circle, color: colorEstado(clave)),
-      );
 }

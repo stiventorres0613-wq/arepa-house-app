@@ -22,8 +22,12 @@ void main() {
   setUpAll(() => initializeDateFormatting('es_CO', null));
 
   group('formatoPesos', () {
-    test('sin decimales y con punto de miles', () {
-      expect(formatoPesos(12000).contains('12.000'), isTrue);
+    test('como se escribe en Colombia: \$12.000', () {
+      expect(formatoPesos(12000), r'$12.000');
+      expect(formatoPesos(0), r'$0');
+      expect(formatoPesos(1250000), r'$1.250.000');
+      expect(formatoPesos(-5000), r'-$5.000');
+      expect(formatoPesos(4500.4), r'$4.500');
     });
   });
 

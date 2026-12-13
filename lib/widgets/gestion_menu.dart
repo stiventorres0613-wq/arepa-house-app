@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config.dart';
+import '../consultas.dart';
 import '../models.dart';
 import '../utils.dart';
+import 'comunes.dart';
 
 class GestionMenu extends StatefulWidget {
   const GestionMenu({super.key});
@@ -17,7 +19,6 @@ class _GestionMenuState extends State<GestionMenu> {
   List<Producto> _productos = [];
   bool _cargando = true;
   String _error = '';
-  String _mensaje = '';
   bool _guardando = false;
 
   // Crear
@@ -107,18 +108,16 @@ class _GestionMenuState extends State<GestionMenu> {
     return accion;
   }
 
+  // Avisos flotantes: se ven aunque el usuario esté abajo en la lista
+  void _ok(String texto) => avisar(context, texto);
+  void _falla(String texto) => avisar(context, texto, error: true);
+
   Future<void> _crear() async {
-    setState(() {
-      _error = '';
-      _mensaje = '';
-    });
     final valor = leerMonto(_precio.text);
     if (_nombre.text.trim().isEmpty) {
-      return setState(() => _error = 'Escribe el nombre del producto');
+      return _falla('Escribe el nombre del producto');
     }
-    if (valor <= 0) {
-      return setState(() => _error = 'Escribe un precio válido');
-    }
+    if (valor <= 0) return _falla('Escribe un precio válido');
     setState(() => _guardando = true);
     try {
       await supabase.from('productos').insert({
@@ -133,25 +132,21 @@ class _GestionMenuState extends State<GestionMenu> {
       final nom = _nombre.text.trim();
       setState(() {
         _guardando = false;
-        _mensaje = '"$nom" agregado al menú';
         _nombre.clear();
         _descripcion.clear();
         _precio.clear();
       });
+      _ok('"$nom" agregado al menú');
       _cargar();
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _guardando = false;
-        _error = _explicar(e, 'No se pudo crear el producto', _categoria);
-      });
+      setState(() => _guardando = false);
+      _falla(_explicar(e, 'No se pudo crear el producto', _categoria));
     }
   }
 
   void _empezarEdicion(Producto p) {
     setState(() {
-      _error = '';
-      _mensaje = '';
       _editandoId = p.id;
       _editNombre.text = p.nombre;
       _editDescripcion.text = p.descripcion ?? '';
@@ -161,17 +156,11 @@ class _GestionMenuState extends State<GestionMenu> {
   }
 
   Future<void> _guardarEdicion(Producto p) async {
-    setState(() {
-      _error = '';
-      _mensaje = '';
-    });
     final valor = leerMonto(_editPrecio.text);
     if (_editNombre.text.trim().isEmpty) {
-      return setState(() => _error = 'Escribe el nombre del producto');
+      return _falla('Escribe el nombre del producto');
     }
-    if (valor <= 0) {
-      return setState(() => _error = 'Escribe un precio válido');
-    }
+    if (valor <= 0) return _falla('Escribe un precio válido');
     try {
       await supabase.from('productos').update({
         'nombre': _editNombre.text.trim(),
@@ -183,32 +172,28 @@ class _GestionMenuState extends State<GestionMenu> {
       }).eq('id', p.id);
       if (!mounted) return;
       final nom = _editNombre.text.trim();
-      setState(() {
-        _mensaje = '"$nom" actualizado';
-        _editandoId = null;
-      });
+      setState(() => _editandoId = null);
+      _ok('"$nom" actualizado');
       _cargar();
     } catch (e) {
       if (!mounted) return;
-      setState(
-          () => _error = _explicar(e, 'No se pudo guardar el producto', _editCategoria));
+      _falla(_explicar(e, 'No se pudo guardar el producto', _editCategoria));
     }
   }
 
   Future<void> _alternarActivo(Producto p) async {
-    setState(() {
-      _error = '';
-      _mensaje = '';
-    });
     try {
       await supabase
           .from('productos')
           .update({'activo': !p.activo}).eq('id', p.id);
+      if (!mounted) return;
+      _ok(p.activo
+          ? '"${p.nombre}" ya no aparece en el menú'
+          : '"${p.nombre}" vuelve a aparecer en el menú');
       _cargar();
     } catch (e) {
       if (mounted) {
-        setState(() =>
-            _error = _explicar(e, 'No se pudo actualizar el producto', p.categoria));
+        _falla(_explicar(e, 'No se pudo actualizar el producto', p.categoria));
       }
     }
   }
@@ -229,18 +214,14 @@ class _GestionMenuState extends State<GestionMenu> {
       ),
     );
     if (ok != true) return;
-    setState(() {
-      _error = '';
-      _mensaje = '';
-    });
     try {
-      await supabase.from('productos').delete().eq('id', p.id);
+      await borrarFila('productos', p.id);
       if (!mounted) return;
-      setState(() => _mensaje = 'Producto eliminado');
+      _ok('"${p.nombre}" eliminado');
       _cargar();
     } catch (_) {
       if (!mounted) return;
-      setState(() => _error =
+      _falla(
           'No se pudo eliminar. Si el producto ya se usó en algún pedido, mejor desactívalo en vez de borrarlo.');
     }
   }
@@ -257,10 +238,6 @@ class _GestionMenuState extends State<GestionMenu> {
           const SizedBox(height: 8),
           if (_error.isNotEmpty)
             Text(_error, style: TextStyle(color: scheme.error)),
-          if (_mensaje.isNotEmpty)
-            Text(_mensaje,
-                style: const TextStyle(
-                    color: Color(0xFF2E7D32), fontWeight: FontWeight.w600)),
 
           // Formulario crear
           Card(
@@ -328,7 +305,7 @@ class _GestionMenuState extends State<GestionMenu> {
           const SizedBox(height: 10),
           Text(
             'Los productos activos aparecen en "Nuevo pedido", dentro de su categoría.',
-            style: TextStyle(fontSize: 12, color: scheme.outline),
+            style: TextStyle(fontSize: 13, color: scheme.outline),
           ),
         ],
       ),
@@ -429,11 +406,11 @@ class _GestionMenuState extends State<GestionMenu> {
                       if (p.descripcion != null && p.descripcion!.isNotEmpty)
                         Text(p.descripcion!,
                             style: const TextStyle(
-                                fontSize: 12, color: Colors.white70)),
+                                fontSize: 13, color: Colors.white70)),
                       if (!p.activo)
                         Text('Oculto en el menú',
                             style:
-                                TextStyle(fontSize: 12, color: scheme.error)),
+                                TextStyle(fontSize: 13, color: scheme.error)),
                     ],
                   ),
                 ),

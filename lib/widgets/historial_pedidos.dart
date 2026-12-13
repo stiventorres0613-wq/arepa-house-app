@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../consultas.dart';
 import '../models.dart';
 import '../utils.dart';
+import 'comunes.dart';
 import 'tarjeta_pedido_pagado.dart';
 
 class HistorialPedidos extends StatefulWidget {
@@ -19,7 +20,6 @@ class _HistorialPedidosState extends State<HistorialPedidos> {
 
   List<Pedido> _pedidos = [];
   String _error = '';
-  String _mensaje = '';
   bool _cargando = true;
   bool _ocupado = false;
   int? _expandidoId;
@@ -120,28 +120,25 @@ class _HistorialPedidosState extends State<HistorialPedidos> {
   Future<void> _corregir(Pedido p, Map<String, dynamic> cambios,
       String pregunta, String hecho) async {
     if (!await _confirmar(pregunta)) return;
-    setState(() {
-      _ocupado = true;
-      _error = '';
-      _mensaje = '';
-    });
+    setState(() => _ocupado = true);
     try {
       await actualizarPedido(p.id, cambios, siEstaEn: ['pagado']);
       if (!mounted) return;
       setState(() {
         _ocupado = false;
-        _mensaje = hecho;
         _expandidoId = null;
       });
+      avisar(context, hecho);
       _cargar();
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _ocupado = false;
-        _error = (e is PostgrestException && e.code == '42501')
-            ? 'La base de datos no permite corregir este pago con tu usuario.'
-            : 'No se pudo corregir el pago. Intenta de nuevo.';
-      });
+      setState(() => _ocupado = false);
+      avisar(
+          context,
+          (e is PostgrestException && e.code == '42501')
+              ? 'La base de datos no permite corregir este pago con tu usuario.'
+              : 'No se pudo corregir el pago. Intenta de nuevo.',
+          error: true);
     }
   }
 
@@ -221,10 +218,6 @@ class _HistorialPedidosState extends State<HistorialPedidos> {
 
           if (_error.isNotEmpty)
             Text(_error, style: TextStyle(color: scheme.error)),
-          if (_mensaje.isNotEmpty)
-            Text(_mensaje,
-                style: const TextStyle(
-                    color: Color(0xFF2E7D32), fontWeight: FontWeight.w600)),
           if (_cargando)
             const Padding(
               padding: EdgeInsets.all(24),

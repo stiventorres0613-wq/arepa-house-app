@@ -1,19 +1,29 @@
 import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../config.dart';
 import '../models.dart';
 import '../utils.dart';
+import 'comunes.dart';
 
 const _conAdiciones = ['Arepa'];
 const _sinNota = ['Bebida'];
 const _ordenAdiciones = [
-  'queso', 'carne', 'pollo', 'chicharrón', 'chicharron', 'maduro'
+  'queso',
+  'carne',
+  'pollo',
+  'chicharrón',
+  'chicharron',
+  'maduro',
 ];
 const _maximo = 50;
 
-String nombreCortoAdicion(String nombre) =>
-    nombre.replaceFirst(RegExp(r'^adici[oó]n\s+', caseSensitive: false), '').trim();
+String nombreCortoAdicion(String nombre) => nombre
+    .replaceFirst(RegExp(r'^adici[oó]n\s+', caseSensitive: false), '')
+    .trim();
 
 class _Adicion {
   final Producto producto;
@@ -23,7 +33,8 @@ class _Adicion {
 
 class _Linea {
   static int _siguiente = 0;
-  final int clave = _siguiente++; // identifica la línea aunque el producto se repita
+  final int clave =
+      _siguiente++; // identifica la línea aunque el producto se repita
   final Producto producto;
   int cantidad = 1;
   String nota = '';
@@ -32,14 +43,94 @@ class _Linea {
 
   num get total {
     final base = producto.precio * cantidad;
-    final extra = adiciones.fold<num>(0, (s, a) => s + a.producto.precio * a.cantidad);
+    final extra = adiciones.fold<num>(
+      0,
+      (s, a) => s + a.producto.precio * a.cantidad,
+    );
     return base + extra;
+  }
+}
+
+// Lo que muestra la barra fija de abajo mientras se arma un pedido
+class EstadoBarraPedido {
+  final int? mesa;
+  final int productos;
+  final num total;
+  final bool guardando;
+  final VoidCallback enviar;
+  EstadoBarraPedido(
+    this.mesa,
+    this.productos,
+    this.total,
+    this.guardando,
+    this.enviar,
+  );
+}
+
+// Barra fija abajo con el total y el botón "Enviar": siempre a la vista,
+// sin tener que bajar hasta el final de un pedido largo.
+class BarraPedido extends StatelessWidget {
+  final ValueListenable<EstadoBarraPedido?> estado;
+  const BarraPedido({super.key, required this.estado});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<EstadoBarraPedido?>(
+      valueListenable: estado,
+      builder: (context, e, _) {
+        if (e == null || e.productos == 0) return const SizedBox.shrink();
+        final scheme = Theme.of(context).colorScheme;
+        return Material(
+          color: scheme.surfaceContainerHigh,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${e.mesa != null ? 'Mesa ${e.mesa}' : 'Sin mesa'} · ${e.productos} ${e.productos == 1 ? 'producto' : 'productos'}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Colors.white70,
+                          ),
+                        ),
+                        Text(
+                          formatoPesos(e.total),
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: e.guardando ? null : e.enviar,
+                    icon: const Icon(Icons.send),
+                    label: Text(e.guardando ? 'Enviando...' : 'Enviar'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
 class NuevoPedido extends StatefulWidget {
   final VoidCallback? onCreado;
-  const NuevoPedido({super.key, this.onCreado});
+  // Si se da, el total y el botón "Enviar" van en la barra fija de la página
+  final ValueNotifier<EstadoBarraPedido?>? barra;
+  const NuevoPedido({super.key, this.onCreado, this.barra});
 
   @override
   State<NuevoPedido> createState() => _NuevoPedidoState();
@@ -49,9 +140,9 @@ class _NuevoPedidoState extends State<NuevoPedido> {
   List<Producto> _productos = [];
   int? _mesa;
   final List<_Linea> _carrito = [];
-  final Set<String> _abiertas = {};
+  // La categoría más pedida empieza abierta
+  final Set<String> _abiertas = {'Arepa'};
   String _error = '';
-  String _mensaje = '';
   bool _guardando = false;
 
   RealtimeChannel? _canal;
@@ -63,17 +154,18 @@ class _NuevoPedidoState extends State<NuevoPedido> {
     _cargarMenu();
     // Si el admin cambia el menú (precio, agotado, producto nuevo), se ve
     // aquí sin tener que cerrar y abrir la app.
-    _canal = supabase
-        .channel('menu-pedido-${DateTime.now().millisecondsSinceEpoch}')
-      ..onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'productos',
-          callback: (_) {
-            _espera?.cancel();
-            _espera = Timer(const Duration(milliseconds: 300), _cargarMenu);
-          })
-      ..subscribe();
+    _canal =
+        supabase.channel('menu-pedido-${DateTime.now().millisecondsSinceEpoch}')
+          ..onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'productos',
+            callback: (_) {
+              _espera?.cancel();
+              _espera = Timer(const Duration(milliseconds: 300), _cargarMenu);
+            },
+          )
+          ..subscribe();
   }
 
   @override
@@ -101,21 +193,16 @@ class _NuevoPedidoState extends State<NuevoPedido> {
     }
   }
 
-  void _aviso(String texto) {
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(SnackBar(
-        content: Text(texto),
-        duration: const Duration(seconds: 2),
-      ));
-  }
+  void _aviso(String texto) => avisar(context, texto);
 
   List<Producto> get _adicionesDisponibles {
-    final lista =
-        _productos.where((p) => p.categoria == categoriaAdicion).toList();
+    final lista = _productos
+        .where((p) => p.categoria == categoriaAdicion)
+        .toList();
     int orden(Producto p) {
-      final i = _ordenAdiciones
-          .indexOf(nombreCortoAdicion(p.nombre).toLowerCase());
+      final i = _ordenAdiciones.indexOf(
+        nombreCortoAdicion(p.nombre).toLowerCase(),
+      );
       return i == -1 ? 99 : i;
     }
 
@@ -127,9 +214,9 @@ class _NuevoPedidoState extends State<NuevoPedido> {
 
   void _agregar(Producto producto) {
     setState(() {
-      _mensaje = '';
-      final existente =
-          _carrito.where((l) => l.producto.id == producto.id).firstOrNull;
+      final existente = _carrito
+          .where((l) => l.producto.id == producto.id)
+          .firstOrNull;
       final actual = existente?.cantidad ?? 0;
       if (actual >= _maximo) {
         _aviso('Máximo $_maximo de ${producto.nombre}');
@@ -141,9 +228,11 @@ class _NuevoPedidoState extends State<NuevoPedido> {
         _carrito.add(_Linea(producto));
       }
       final nueva = actual + 1;
-      _aviso(nueva == 1
-          ? 'Se agregó ${producto.nombre} al pedido'
-          : 'Se agregó ${producto.nombre} al pedido ($nueva en total)');
+      _aviso(
+        nueva == 1
+            ? 'Se agregó ${producto.nombre} al pedido'
+            : 'Se agregó ${producto.nombre} al pedido ($nueva en total)',
+      );
     });
   }
 
@@ -169,8 +258,9 @@ class _NuevoPedidoState extends State<NuevoPedido> {
 
   void _agregarAdicion(_Linea linea, Producto adicion) {
     setState(() {
-      final ya =
-          linea.adiciones.where((a) => a.producto.id == adicion.id).firstOrNull;
+      final ya = linea.adiciones
+          .where((a) => a.producto.id == adicion.id)
+          .firstOrNull;
       if (ya != null) {
         ya.cantidad = (ya.cantidad + 1).clamp(1, _maximo);
       } else {
@@ -192,16 +282,12 @@ class _NuevoPedidoState extends State<NuevoPedido> {
   }
 
   Future<void> _guardar() async {
-    setState(() {
-      _error = '';
-      _mensaje = '';
-    });
     if (_mesa == null) {
-      setState(() => _error = 'Selecciona la mesa');
+      avisar(context, 'Elige la mesa (arriba, en "Mesa")', error: true);
       return;
     }
     if (_carrito.isEmpty) {
-      setState(() => _error = 'Agrega al menos un producto');
+      avisar(context, 'Agrega al menos un producto', error: true);
       return;
     }
 
@@ -219,8 +305,9 @@ class _NuevoPedidoState extends State<NuevoPedido> {
         'cantidad': l.cantidad,
         'nota': nota,
       });
-      final notaAdicion =
-          nota.isEmpty ? l.producto.nombre : '${l.producto.nombre} ($nota)';
+      final notaAdicion = nota.isEmpty
+          ? l.producto.nombre
+          : '${l.producto.nombre} ($nota)';
       for (final a in l.adiciones) {
         items.add({
           'producto_id': a.producto.id,
@@ -233,47 +320,98 @@ class _NuevoPedidoState extends State<NuevoPedido> {
     }
 
     try {
-      await supabase.rpc('crear_pedido', params: {
-        'p_mesa': _mesa,
-        'p_items': items,
-      });
+      await supabase.rpc(
+        'crear_pedido',
+        params: {'p_mesa': _mesa, 'p_items': items},
+      );
       if (!mounted) return;
       final mesa = _mesa;
       setState(() {
         _guardando = false;
-        _mensaje = 'Pedido de la mesa $mesa enviado';
         _mesa = null;
         _carrito.clear();
       });
+      avisar(context, 'Pedido de la mesa $mesa enviado');
       widget.onCreado?.call();
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _guardando = false;
-        _error = 'No se pudo guardar el pedido. Intente de nuevo';
-      });
+      setState(() => _guardando = false);
+      avisar(
+        context,
+        'No se pudo guardar el pedido. Intenta de nuevo',
+        error: true,
+      );
     }
+  }
+
+  // Avisa a la barra fija de la página cómo va el pedido
+  void _publicarBarra() {
+    final barra = widget.barra;
+    if (barra == null) return;
+    final productos = _carrito.fold<int>(0, (s, l) => s + l.cantidad);
+    final estado = EstadoBarraPedido(
+      _mesa,
+      productos,
+      _total,
+      _guardando,
+      _guardar,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) barra.value = estado;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    _publicarBarra();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Nuevo pedido',
-            style: Theme.of(context).textTheme.titleLarge),
+        Text('Nuevo pedido', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
-        DropdownButtonFormField<int>(
-          initialValue: _mesa,
-          decoration: const InputDecoration(labelText: 'Mesa'),
-          hint: const Text('Selecciona...'),
-          items: [
+        Text('Mesa', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 6),
+        // Botones grandes: con pocas mesas es más rápido que una lista
+        Row(
+          children: [
             for (var n = 1; n <= numeroMesas; n++)
-              DropdownMenuItem(value: n, child: Text('Mesa $n')),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: n < numeroMesas ? 6 : 0),
+                  child: _mesa == n
+                      ? FilledButton(
+                          onPressed: () => setState(() => _mesa = null),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 52),
+                            padding: EdgeInsets.zero,
+                          ),
+                          child: Text(
+                            '$n',
+                            style: const TextStyle(fontSize: 20),
+                          ),
+                        )
+                      : OutlinedButton(
+                          onPressed: () => setState(() => _mesa = n),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 52),
+                            padding: EdgeInsets.zero,
+                            foregroundColor: Colors.white,
+                            side: BorderSide(color: scheme.outline),
+                          ),
+                          child: Text(
+                            '$n',
+                            style: const TextStyle(fontSize: 20),
+                          ),
+                        ),
+                ),
+              ),
           ],
-          onChanged: (v) => setState(() => _mesa = v),
         ),
+        if (_error.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(_error, style: TextStyle(color: scheme.error)),
+        ],
         const SizedBox(height: 12),
 
         // Categorías del menú
@@ -288,52 +426,50 @@ class _NuevoPedidoState extends State<NuevoPedido> {
           ),
         for (final linea in _carrito) _lineaCarrito(linea),
 
-        const SizedBox(height: 12),
-        Text('Total: ${formatoPesos(_total)}',
-            style: Theme.of(context)
-                .textTheme
-                .titleLarge
-                ?.copyWith(fontWeight: FontWeight.bold)),
-
-        if (_error.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(_error, style: TextStyle(color: scheme.error)),
+        // Sin barra fija (no debería pasar), el total y el botón van aquí
+        if (widget.barra == null) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Total: ${formatoPesos(_total)}',
+            style: Theme.of(context).textTheme.titleLarge
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _guardando ? null : _guardar,
+            icon: const Icon(Icons.send),
+            label: Text(_guardando ? 'Enviando...' : 'Enviar pedido'),
+          ),
         ],
-        if (_mensaje.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(_mensaje,
-              style: const TextStyle(
-                  color: Color(0xFF2E7D32), fontWeight: FontWeight.w600)),
-        ],
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: _guardando ? null : _guardar,
-          icon: const Icon(Icons.send),
-          label: Text(_guardando ? 'Enviando...' : 'Enviar pedido'),
-        ),
       ],
     );
   }
 
   Widget _categoria(String cat) {
-    final disponibles =
-        _productos.where((p) => p.categoria == cat).toList();
+    final disponibles = _productos.where((p) => p.categoria == cat).toList();
+    // Una categoría sin productos (ej: no hay promociones) no se muestra
+    if (disponibles.isEmpty) return const SizedBox.shrink();
     final abierta = _abiertas.contains(cat);
     return Card(
       child: Column(
         children: [
           ListTile(
-            title: Text(cat,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
+            title: Text(
+              cat,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 CircleAvatar(
                   radius: 13,
-                  backgroundColor:
-                      Theme.of(context).colorScheme.secondaryContainer,
-                  child: Text('${disponibles.length}',
-                      style: const TextStyle(fontSize: 12)),
+                  backgroundColor: Theme.of(context)
+                      .colorScheme
+                      .secondaryContainer,
+                  child: Text(
+                    '${disponibles.length}',
+                    style: const TextStyle(fontSize: 13),
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Icon(abierta ? Icons.expand_less : Icons.expand_more),
@@ -350,46 +486,59 @@ class _NuevoPedidoState extends State<NuevoPedido> {
           if (abierta)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: disponibles.isEmpty
-                  ? const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text('No hay productos disponibles'))
-                  : Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final p in disponibles) _botonProducto(p),
-                      ],
-                    ),
+              // Dos columnas que se ajustan al ancho de la pantalla
+              child: LayoutBuilder(
+                builder: (context, caja) {
+                  const espacio = 8.0;
+                  final ancho = (caja.maxWidth - espacio) / 2;
+                  return Wrap(
+                    spacing: espacio,
+                    runSpacing: espacio,
+                    children: [
+                      for (final p in disponibles) _botonProducto(p, ancho),
+                    ],
+                  );
+                },
+              ),
             ),
         ],
       ),
     );
   }
 
-  Widget _botonProducto(Producto p) {
+  Widget _botonProducto(Producto p, double ancho) {
+    final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      width: 150,
+      width: ancho,
       child: OutlinedButton(
         style: OutlinedButton.styleFrom(
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          // Borde gris y nombre en blanco: el amarillo queda para el precio
+          foregroundColor: Colors.white,
+          side: BorderSide(color: scheme.outline),
         ),
         onPressed: () => _agregar(p),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(p.nombre,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text(p.nombre, style: const TextStyle(fontWeight: FontWeight.w700)),
             if (p.descripcion != null && p.descripcion!.isNotEmpty)
-              Text(p.descripcion!,
-                  style: const TextStyle(fontSize: 11, color: Colors.white70),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis),
+              Text(
+                p.descripcion!,
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             const SizedBox(height: 2),
-            Text(formatoPesos(p.precio),
-                style: const TextStyle(fontWeight: FontWeight.w700)),
+            Text(
+              formatoPesos(p.precio),
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: scheme.primary,
+              ),
+            ),
           ],
         ),
       ),
@@ -409,22 +558,27 @@ class _NuevoPedidoState extends State<NuevoPedido> {
             Row(
               children: [
                 Expanded(
-                  child: Text(linea.producto.nombre,
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  child: Text(
+                    linea.producto.nombre,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
-                Text(formatoPesos(linea.producto.precio * linea.cantidad),
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(
+                  formatoPesos(linea.producto.precio * linea.cantidad),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
               ],
             ),
             const SizedBox(height: 6),
             Row(
               children: [
-                _botonRedondo(Icons.remove,
-                    () => _cambiarCantidad(linea, -1)),
+                _botonRedondo(Icons.remove, () => _cambiarCantidad(linea, -1)),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Text('${linea.cantidad}',
-                      style: const TextStyle(fontSize: 16)),
+                  child: Text(
+                    '${linea.cantidad}',
+                    style: const TextStyle(fontSize: 16),
+                  ),
                 ),
                 _botonRedondo(Icons.add, () => _cambiarCantidad(linea, 1)),
                 const Spacer(),
@@ -439,7 +593,8 @@ class _NuevoPedidoState extends State<NuevoPedido> {
                   icon: const Icon(Icons.delete_outline, size: 18),
                   label: const Text('Quitar'),
                   style: TextButton.styleFrom(
-                      foregroundColor: Theme.of(context).colorScheme.error),
+                    foregroundColor: Theme.of(context).colorScheme.error,
+                  ),
                 ),
               ],
             ),
@@ -466,16 +621,24 @@ class _NuevoPedidoState extends State<NuevoPedido> {
                   child: Row(
                     children: [
                       Expanded(
-                          child: Text(
-                              '+ ${nombreCortoAdicion(a.producto.nombre)}')),
-                      _botonRedondo(Icons.remove,
-                          () => _cambiarAdicion(linea, a, -1), pequeno: true),
+                        child: Text(
+                          '+ ${nombreCortoAdicion(a.producto.nombre)}',
+                        ),
+                      ),
+                      _botonRedondo(
+                        Icons.remove,
+                        () => _cambiarAdicion(linea, a, -1),
+                        pequeno: true,
+                      ),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         child: Text('${a.cantidad}'),
                       ),
-                      _botonRedondo(Icons.add,
-                          () => _cambiarAdicion(linea, a, 1), pequeno: true),
+                      _botonRedondo(
+                        Icons.add,
+                        () => _cambiarAdicion(linea, a, 1),
+                        pequeno: true,
+                      ),
                       const SizedBox(width: 8),
                       Text(formatoPesos(a.producto.precio * a.cantidad)),
                     ],
@@ -488,8 +651,9 @@ class _NuevoPedidoState extends State<NuevoPedido> {
                   for (final a in adis)
                     ActionChip(
                       label: Text(
-                          '+ ${nombreCortoAdicion(a.nombre)} ${formatoPesos(a.precio)}',
-                          style: const TextStyle(fontSize: 12)),
+                        '+ ${nombreCortoAdicion(a.nombre)} ${formatoPesos(a.precio)}',
+                        style: const TextStyle(fontSize: 13),
+                      ),
                       onPressed: () => _agregarAdicion(linea, a),
                     ),
                 ],
@@ -501,8 +665,11 @@ class _NuevoPedidoState extends State<NuevoPedido> {
     );
   }
 
-  Widget _botonRedondo(IconData icono, VoidCallback onTap,
-      {bool pequeno = false}) {
+  Widget _botonRedondo(
+    IconData icono,
+    VoidCallback onTap, {
+    bool pequeno = false,
+  }) {
     final size = pequeno ? 32.0 : 38.0;
     return InkWell(
       onTap: onTap,

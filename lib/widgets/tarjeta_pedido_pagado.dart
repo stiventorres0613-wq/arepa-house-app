@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models.dart';
-import '../theme.dart';
+import 'comunes.dart';
 import '../utils.dart';
 
 const metodosPago = {'efectivo': 'Efectivo', 'transferencia': 'Transferencia'};
@@ -50,7 +50,7 @@ class TarjetaPedidoPagado extends StatelessWidget {
                       ),
                       Text(cuando,
                           style: const TextStyle(
-                              fontSize: 12, color: Colors.white70)),
+                              fontSize: 13, color: Colors.white70)),
                       const SizedBox(width: 8),
                       Text(formatoPesos(p.total),
                           style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -58,22 +58,10 @@ class TarjetaPedidoPagado extends StatelessWidget {
                       Icon(abierto ? Icons.expand_less : Icons.expand_more),
                     ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 6),
                   Row(
                     children: [
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: colorEstado(p.metodoPago)),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                          metodosPago[p.metodoPago] ??
-                              p.metodoPago ??
-                              'Sin método',
-                          style: const TextStyle(fontSize: 12)),
+                      Etiqueta.de(p.metodoPago),
                       if (!abierto) ...[
                         const SizedBox(width: 10),
                         Expanded(
@@ -81,7 +69,7 @@ class TarjetaPedidoPagado extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                  fontSize: 12, color: Colors.white70)),
+                                  fontSize: 13, color: Colors.white70)),
                         ),
                       ],
                     ],
@@ -100,7 +88,7 @@ class TarjetaPedidoPagado extends StatelessWidget {
                   Text(
                     'Pedido #${p.id} · ${p.pagadoEn != null ? 'Pagado' : 'Creado'} ${fechaHoraCorta(p.fechaRef)}'
                     '${p.cobradorNombre != null ? ' · Cobró: ${p.cobradorNombre}' : ''}',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                    style: const TextStyle(fontSize: 13, color: Colors.white70),
                   ),
                   const SizedBox(height: 6),
                   for (final i in p.items)

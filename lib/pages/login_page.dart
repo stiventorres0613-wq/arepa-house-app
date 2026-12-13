@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../auth.dart';
 
 class LoginPage extends StatefulWidget {
@@ -48,15 +49,12 @@ class _LoginPageState extends State<LoginPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.restaurant_menu,
-                      size: 64, color: scheme.primary),
+                  Image.asset('assets/logo.png', height: 110),
                   const SizedBox(height: 12),
                   Text(
                     'Arepa House',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context)
-                        .textTheme
-                        .headlineMedium
+                    style: Theme.of(context).textTheme.headlineMedium
                         ?.copyWith(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 32),
@@ -77,9 +75,11 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                   if (_error.isNotEmpty) ...[
                     const SizedBox(height: 14),
-                    Text(_error,
-                        style: TextStyle(color: scheme.error),
-                        textAlign: TextAlign.center),
+                    Text(
+                      _error,
+                      style: TextStyle(color: scheme.error),
+                      textAlign: TextAlign.center,
+                    ),
                   ],
                   const SizedBox(height: 24),
                   FilledButton(

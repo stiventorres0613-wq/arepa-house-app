@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../auth.dart';
 import '../widgets/nuevo_pedido.dart';
 import '../widgets/lista_pedidos.dart';
@@ -13,10 +14,13 @@ class MeseroPage extends StatefulWidget {
 class _MeseroPageState extends State<MeseroPage> {
   // Sube en 1 cada vez que se crea un pedido, para recargar la lista
   final ValueNotifier<int> _recargar = ValueNotifier(0);
+  // Total y botón "Enviar" del pedido que se está armando (barra de abajo)
+  final ValueNotifier<EstadoBarraPedido?> _barra = ValueNotifier(null);
 
   @override
   void dispose() {
     _recargar.dispose();
+    _barra.dispose();
     super.dispose();
   }
 
@@ -29,9 +33,10 @@ class _MeseroPageState extends State<MeseroPage> {
         actions: [
           TextButton(
             onPressed: auth.cerrarSesion,
-            child: Text('Salir',
-                style: TextStyle(
-                    color: Theme.of(context).colorScheme.primary)),
+            child: Text(
+              'Salir',
+              style: TextStyle(color: Theme.of(context).colorScheme.primary),
+            ),
           ),
         ],
       ),
@@ -39,12 +44,13 @@ class _MeseroPageState extends State<MeseroPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            NuevoPedido(onCreado: () => _recargar.value++),
+            NuevoPedido(onCreado: () => _recargar.value++, barra: _barra),
             const SizedBox(height: 24),
             ListaPedidos(recargar: _recargar),
           ],
         ),
       ),
+      bottomNavigationBar: BarraPedido(estado: _barra),
     );
   }
 }

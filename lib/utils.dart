@@ -5,10 +5,14 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 SupabaseClient get supabase => Supabase.instance.client;
 
 // ===== Dinero en pesos colombianos, sin decimales =====
-final NumberFormat _pesos =
-    NumberFormat.currency(locale: 'es_CO', symbol: r'$', decimalDigits: 0);
+// Como se escribe en Colombia: $10.000 (el signo adelante, punto de miles)
+final NumberFormat _miles = NumberFormat.decimalPattern('es_CO');
 
-String formatoPesos(num valor) => _pesos.format(valor);
+String formatoPesos(num valor) {
+  final entero = valor.round();
+  final texto = '\$${_miles.format(entero.abs())}';
+  return entero < 0 ? '-$texto' : texto;
+}
 
 // Lee un monto escrito por el usuario. Acepta "50000", "50.000", "50,000" o
 // "$ 50.000": en pesos no se usan decimales, así que todo lo que no sea un

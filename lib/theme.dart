@@ -6,7 +6,10 @@ const Color _negroSuave = Color(0xFF1F1F1F);
 const Color _gris = Color(0xFF5C5C5C);
 const Color _amarillo = Color(0xFFFFD400);
 const Color _rojoClaro = Color(0xFFFF6B6B); // rojo legible sobre fondo oscuro
-const Color _verde = Color(0xFF1E7B34);
+const Color _verde = Color(0xFF66BB6A); // verde claro: se lee bien sobre negro
+const Color _azul = Color(0xFF64B5F6);
+const Color _naranja = Color(0xFFFFA726);
+const Color _grisClaro = Color(0xFFBDBDBD);
 const Color _borde = Color(0xFF333333);
 
 ThemeData construirTema() {
@@ -34,8 +37,9 @@ ThemeData construirTema() {
         tt.headlineMedium?.copyWith(color: _amarillo, fontWeight: FontWeight.bold),
     titleLarge:
         tt.titleLarge?.copyWith(color: _amarillo, fontWeight: FontWeight.bold),
+    // Los subtítulos van en blanco: el amarillo se reserva para lo importante
     titleMedium:
-        tt.titleMedium?.copyWith(color: _amarillo, fontWeight: FontWeight.w700),
+        tt.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w700),
   );
 
   return ThemeData(
@@ -59,7 +63,7 @@ ThemeData construirTema() {
       margin: const EdgeInsets.symmetric(vertical: 5),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: _amarillo, width: 1),
+        side: const BorderSide(color: _borde, width: 1),
       ),
       color: _negroSuave,
     ),
@@ -112,7 +116,7 @@ ThemeData construirTema() {
       indicatorColor: _amarillo,
       labelTextStyle: WidgetStateProperty.all(
         const TextStyle(
-            color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+            color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
       ),
       iconTheme: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
@@ -127,19 +131,24 @@ ThemeData construirTema() {
   );
 }
 
-// Colores por método de pago / estado, para los "puntitos" (igual a la web)
+// Verde para mensajes de "listo" (legible sobre fondo oscuro)
+const Color colorExito = _verde;
+
+// Un color distinto para cada cosa, para no confundir método con estado:
+//   efectivo = verde, transferencia = azul,
+//   sin entregar = naranja, entregado = gris claro, pagado = verde.
 Color colorEstado(String? clave) {
   switch (clave) {
     case 'efectivo':
-      return _verde; // verde
+      return _verde;
     case 'transferencia':
-      return _amarillo; // amarillo
+      return _azul;
     case 'sin_entregar':
-      return _amarillo; // amarillo
+      return _naranja;
     case 'entregado':
-      return _verde; // verde
+      return _grisClaro;
     case 'pagado':
-      return _verde; // verde
+      return _verde;
     default:
       return _gris;
   }
