@@ -10,6 +10,14 @@ final NumberFormat _pesos =
 
 String formatoPesos(num valor) => _pesos.format(valor);
 
+// Lee un monto escrito por el usuario. Acepta "50000", "50.000", "50,000" o
+// "$ 50.000": en pesos no se usan decimales, así que todo lo que no sea un
+// dígito se ignora. Antes "50.000" se leía como 50.
+int leerMonto(String texto) {
+  final digitos = texto.replaceAll(RegExp(r'[^0-9]'), '');
+  return int.tryParse(digitos) ?? 0;
+}
+
 // ===== Fechas =====
 // Los tiempos de Supabase llegan en texto ISO (UTC). Hay que parsearlos
 // y pasarlos a hora local antes de mostrarlos.
@@ -35,10 +43,3 @@ String mesLargo(DateTime d) => DateFormat("MMMM 'de' yyyy", 'es_CO').format(d);
 // Capitaliza la primera letra (para "Jueves...", "Noviembre...")
 String capitalizar(String texto) =>
     texto.isEmpty ? texto : texto[0].toUpperCase() + texto.substring(1);
-
-// Medianoche de hoy (hora local), en texto ISO UTC, para filtrar "solo hoy"
-String inicioDeHoyIso() {
-  final ahora = DateTime.now();
-  final inicio = DateTime(ahora.year, ahora.month, ahora.day);
-  return inicio.toUtc().toIso8601String();
-}

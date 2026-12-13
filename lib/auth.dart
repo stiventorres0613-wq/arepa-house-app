@@ -16,6 +16,8 @@ class AuthController extends ChangeNotifier {
   Session? sesion;
   Perfil? perfil;
   bool cargando = true;
+  // Hay sesión pero no se pudo cargar el perfil por un problema de conexión
+  bool sinConexion = false;
 
   StreamSubscription<AuthState>? _sub;
 
@@ -42,6 +44,7 @@ class AuthController extends ChangeNotifier {
 
   Future<void> _cargarPerfil(String userId) async {
     cargando = true;
+    sinConexion = false;
     notifyListeners();
     try {
       final data = await supabase
@@ -53,13 +56,30 @@ class AuthController extends ChangeNotifier {
         (data['nombre'] ?? '') as String,
         (data['rol'] ?? '') as String,
       );
-    } catch (_) {
-      // Usuario sin perfil = sin permisos. Cerramos su sesión.
+    } on PostgrestException catch (e) {
       perfil = null;
-      await supabase.auth.signOut(scope: SignOutScope.local);
+      // PGRST116 = no hay perfil para este usuario: no tiene permisos y se
+      // cierra su sesión. Cualquier otro error de la base de datos no es
+      // culpa del usuario: se deja la sesión abierta para reintentar.
+      if (e.code == 'PGRST116') {
+        await supabase.auth.signOut(scope: SignOutScope.local);
+      } else {
+        sinConexion = true;
+      }
+    } catch (_) {
+      // Sin internet o el servidor no respondió: NO se cierra la sesión,
+      // así el mesero no tiene que volver a escribir correo y contraseña.
+      perfil = null;
+      sinConexion = true;
     }
     cargando = false;
     notifyListeners();
+  }
+
+  // Vuelve a intentar cargar el perfil (botón "Reintentar")
+  Future<void> reintentar() async {
+    final id = sesion?.user.id ?? supabase.auth.currentUser?.id;
+    if (id != null) await _cargarPerfil(id);
   }
 
   Future<String?> iniciarSesion(String correo, String clave) async {
@@ -69,9 +89,15 @@ class AuthController extends ChangeNotifier {
         password: clave,
       );
       return null; // sin error
-    } catch (e) {
+    } on AuthRetryableFetchException {
+      return 'No hay conexión a internet. Revisa la señal e intenta de nuevo';
+    } on AuthApiException {
       // Mensaje genérico: no revelamos si falló el correo o la clave
       return 'Correo o contraseña incorrectos';
+    } on AuthException {
+      return 'Correo o contraseña incorrectos';
+    } catch (_) {
+      return 'No se pudo conectar. Revisa el internet e intenta de nuevo';
     }
   }
 

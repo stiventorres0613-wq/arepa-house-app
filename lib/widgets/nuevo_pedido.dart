@@ -1,10 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config.dart';
 import '../models.dart';
 import '../utils.dart';
 
-const _categorias = ['Promoción', 'Entrada', 'Arepa', 'Bebida'];
-const _categoriaAdicion = 'Adición';
 const _conAdiciones = ['Arepa'];
 const _sinNota = ['Bebida'];
 const _ordenAdiciones = [
@@ -22,6 +22,8 @@ class _Adicion {
 }
 
 class _Linea {
+  static int _siguiente = 0;
+  final int clave = _siguiente++; // identifica la línea aunque el producto se repita
   final Producto producto;
   int cantidad = 1;
   String nota = '';
@@ -52,10 +54,33 @@ class _NuevoPedidoState extends State<NuevoPedido> {
   String _mensaje = '';
   bool _guardando = false;
 
+  RealtimeChannel? _canal;
+  Timer? _espera;
+
   @override
   void initState() {
     super.initState();
     _cargarMenu();
+    // Si el admin cambia el menú (precio, agotado, producto nuevo), se ve
+    // aquí sin tener que cerrar y abrir la app.
+    _canal = supabase
+        .channel('menu-pedido-${DateTime.now().millisecondsSinceEpoch}')
+      ..onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'productos',
+          callback: (_) {
+            _espera?.cancel();
+            _espera = Timer(const Duration(milliseconds: 300), _cargarMenu);
+          })
+      ..subscribe();
+  }
+
+  @override
+  void dispose() {
+    _espera?.cancel();
+    if (_canal != null) supabase.removeChannel(_canal!);
+    super.dispose();
   }
 
   Future<void> _cargarMenu() async {
@@ -87,7 +112,7 @@ class _NuevoPedidoState extends State<NuevoPedido> {
 
   List<Producto> get _adicionesDisponibles {
     final lista =
-        _productos.where((p) => p.categoria == _categoriaAdicion).toList();
+        _productos.where((p) => p.categoria == categoriaAdicion).toList();
     int orden(Producto p) {
       final i = _ordenAdiciones
           .indexOf(nombreCortoAdicion(p.nombre).toLowerCase());
@@ -132,6 +157,16 @@ class _NuevoPedidoState extends State<NuevoPedido> {
     setState(() => _carrito.remove(linea));
   }
 
+  // Agrega otra línea del mismo producto, para ponerle nota o adiciones
+  // distintas (ej: una arepa de pollo sin queso y otra normal).
+  void _agregarAparte(_Linea linea) {
+    setState(() {
+      final i = _carrito.indexOf(linea);
+      _carrito.insert(i + 1, _Linea(linea.producto));
+    });
+    _aviso('Se agregó otra ${linea.producto.nombre} aparte');
+  }
+
   void _agregarAdicion(_Linea linea, Producto adicion) {
     setState(() {
       final ya =
@@ -174,18 +209,25 @@ class _NuevoPedidoState extends State<NuevoPedido> {
 
     // Cada producto va como un ítem; sus adiciones van como ítems aparte,
     // con el nombre del producto en la nota para que la cocina sepa a cuál van.
+    // Si la línea tiene nota, va también en la adición, para distinguir
+    // a cuál de dos arepas iguales pertenece.
     final items = <Map<String, dynamic>>[];
     for (final l in _carrito) {
+      final nota = l.nota.trim();
       items.add({
         'producto_id': l.producto.id,
         'cantidad': l.cantidad,
-        'nota': l.nota,
+        'nota': nota,
       });
+      final notaAdicion =
+          nota.isEmpty ? l.producto.nombre : '${l.producto.nombre} ($nota)';
       for (final a in l.adiciones) {
         items.add({
           'producto_id': a.producto.id,
           'cantidad': a.cantidad,
-          'nota': l.producto.nombre,
+          'nota': notaAdicion.length > 200
+              ? notaAdicion.substring(0, 200)
+              : notaAdicion,
         });
       }
     }
@@ -235,7 +277,7 @@ class _NuevoPedidoState extends State<NuevoPedido> {
         const SizedBox(height: 12),
 
         // Categorías del menú
-        for (final cat in _categorias) _categoria(cat),
+        for (final cat in categoriasPedido) _categoria(cat),
 
         const SizedBox(height: 20),
         Text('Pedido', style: Theme.of(context).textTheme.titleMedium),
@@ -358,7 +400,7 @@ class _NuevoPedidoState extends State<NuevoPedido> {
     final esArepa = _conAdiciones.contains(linea.producto.categoria);
     final adis = _adicionesDisponibles;
     return Card(
-      key: ValueKey('carrito-${linea.producto.id}'),
+      key: ValueKey('carrito-${linea.clave}'),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -386,6 +428,12 @@ class _NuevoPedidoState extends State<NuevoPedido> {
                 ),
                 _botonRedondo(Icons.add, () => _cambiarCantidad(linea, 1)),
                 const Spacer(),
+                if (!_sinNota.contains(linea.producto.categoria))
+                  IconButton(
+                    tooltip: 'Otra aparte (con nota distinta)',
+                    onPressed: () => _agregarAparte(linea),
+                    icon: const Icon(Icons.call_split, size: 20),
+                  ),
                 TextButton.icon(
                   onPressed: () => _quitar(linea),
                   icon: const Icon(Icons.delete_outline, size: 18),

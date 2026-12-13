@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../consultas.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../utils.dart';
@@ -75,12 +77,13 @@ class _ListaPedidosState extends State<ListaPedidos> {
     _espera = Timer(const Duration(milliseconds: 300), _cargar);
   }
 
+  // Todos los pedidos sin cobrar, sin importar el día: antes solo se
+  // mostraban los de hoy y uno abierto antes de medianoche desaparecía.
   Future<List<dynamic>> _consultar(String campos) {
     return supabase
         .from('pedidos')
         .select(campos)
         .inFilter('estado', ['sin_entregar', 'entregado'])
-        .gte('creado_en', inicioDeHoyIso())
         .order('creado_en', ascending: true);
   }
 
@@ -126,10 +129,15 @@ class _ListaPedidosState extends State<ListaPedidos> {
       if (ok != true) return;
     }
     try {
-      await supabase.from('pedidos').update({'estado': estado}).eq('id', p.id);
+      await actualizarPedido(p.id, {'estado': estado},
+          siEstaEn: ['sin_entregar', 'entregado']);
       _cargar();
     } catch (e) {
-      if (mounted) setState(() => _error = 'No se pudo actualizar el pedido');
+      _cargar();
+      if (mounted) {
+        setState(() => _error =
+            'No se pudo actualizar el pedido. Puede que alguien más ya lo haya cobrado o cancelado.');
+      }
     }
   }
 
@@ -148,15 +156,26 @@ class _ListaPedidosState extends State<ListaPedidos> {
     if (ok != true) return;
 
     try {
-      await supabase.from('pedidos').update({
-        'estado': 'pagado',
-        'metodo_pago': metodo,
-      }).eq('id', p.id);
+      // Se guarda cuándo y quién cobró. Solo se cobra si sigue abierto,
+      // para que dos personas no cobren el mismo pedido.
+      await actualizarPedido(
+        p.id,
+        {
+          'estado': 'pagado',
+          'metodo_pago': metodo,
+          'pagado_en': DateTime.now().toUtc().toIso8601String(),
+          'pagado_por': supabase.auth.currentUser?.id,
+        },
+        siEstaEn: ['sin_entregar', 'entregado'],
+      );
       if (mounted) setState(_reiniciarCobro);
       _cargar();
     } catch (e) {
+      _cargar();
       if (mounted) {
-        setState(() => _error = 'No se pudo registrar el pago. ${e is PostgrestException ? e.message : ''}');
+        setState(() => _error = (e is PostgrestException && e.code == '42501')
+            ? 'No se registró el pago: el pedido ya no está abierto (quizás alguien más lo cobró).'
+            : 'No se pudo registrar el pago. Revisa el internet e intenta de nuevo.');
       }
     }
   }
@@ -238,8 +257,14 @@ class _ListaPedidosState extends State<ListaPedidos> {
                             style: const TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 16)),
                       ),
-                      Text(horaCorta(p.creadoEn),
-                          style: const TextStyle(color: Colors.white70)),
+                      Text(
+                          _deOtroDia(p.creadoEn)
+                              ? fechaHoraCorta(p.creadoEn)
+                              : horaCorta(p.creadoEn),
+                          style: TextStyle(
+                              color: _deOtroDia(p.creadoEn)
+                                  ? Theme.of(context).colorScheme.error
+                                  : Colors.white70)),
                       const SizedBox(width: 10),
                       Text(formatoPesos(p.total),
                           style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -382,7 +407,7 @@ class _ListaPedidosState extends State<ListaPedidos> {
     }
 
     // Pago en efectivo: pedir billete y mostrar vuelto
-    final recibidoNum = num.tryParse(_recibido.text) ?? 0;
+    final recibidoNum = leerMonto(_recibido.text);
     final valido = recibidoNum >= p.total;
     final vuelto = recibidoNum - p.total;
 
@@ -394,6 +419,7 @@ class _ListaPedidosState extends State<ListaPedidos> {
         TextField(
           controller: _recibido,
           keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           decoration: const InputDecoration(
             labelText: '¿Con cuánto paga el cliente?',
             hintText: 'Ej: 50000',
@@ -450,6 +476,12 @@ class _ListaPedidosState extends State<ListaPedidos> {
         ),
       ],
     );
+  }
+
+  // Pedido creado antes de hoy (quedó abierto de un día anterior)
+  bool _deOtroDia(DateTime creado) {
+    final ahora = DateTime.now();
+    return creado.isBefore(DateTime(ahora.year, ahora.month, ahora.day));
   }
 
   Widget _punto(String? clave) => Container(

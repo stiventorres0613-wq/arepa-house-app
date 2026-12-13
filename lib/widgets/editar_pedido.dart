@@ -3,8 +3,6 @@ import '../config.dart';
 import '../models.dart';
 import '../utils.dart';
 
-const _categorias = ['Entrada', 'Arepa', 'Bebida'];
-
 class EditarPedido extends StatefulWidget {
   final Pedido pedido;
   final VoidCallback onCerrar;
@@ -106,12 +104,28 @@ class _EditarPedidoState extends State<EditarPedido> {
     );
   }
 
-  void _quitar(PedidoItem item) {
+  Future<void> _quitar(PedidoItem item) async {
     if (widget.pedido.items.length == 1) {
       setState(() => _error =
           'Es el último producto. Si el cliente no quiere nada, cancela el pedido');
       return;
     }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(
+            '¿Quitar ${item.cantidad} × ${item.productoNombre ?? 'producto'} del pedido?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('No')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Quitar')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
     _ejecutar(
       supabase.from('pedido_items').delete().eq('id', item.id),
       'No se pudo quitar el producto',
@@ -258,7 +272,7 @@ class _EditarPedidoState extends State<EditarPedido> {
 
   List<DropdownMenuItem<int>> _itemsProductos() {
     final items = <DropdownMenuItem<int>>[];
-    for (final cat in _categorias) {
+    for (final cat in categoriasMenu) {
       final enCat = _productos.where((p) => p.categoria == cat).toList();
       if (enCat.isEmpty) continue;
       items.add(DropdownMenuItem<int>(

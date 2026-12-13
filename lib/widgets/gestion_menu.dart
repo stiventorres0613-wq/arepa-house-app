@@ -1,9 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../config.dart';
 import '../models.dart';
 import '../utils.dart';
-
-const _categorias = ['Entrada', 'Arepa', 'Bebida', 'Promoción'];
 
 class GestionMenu extends StatefulWidget {
   const GestionMenu({super.key});
@@ -32,14 +33,31 @@ class _GestionMenuState extends State<GestionMenu> {
   String _editCategoria = 'Arepa';
   final _editPrecio = TextEditingController();
 
+  RealtimeChannel? _canal;
+  Timer? _espera;
+
   @override
   void initState() {
     super.initState();
     _cargar();
+    // Se actualiza solo si otro admin cambia el menú
+    _canal = supabase
+        .channel('menu-admin-${DateTime.now().millisecondsSinceEpoch}')
+      ..onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'productos',
+          callback: (_) {
+            _espera?.cancel();
+            _espera = Timer(const Duration(milliseconds: 300), _cargar);
+          })
+      ..subscribe();
   }
 
   @override
   void dispose() {
+    _espera?.cancel();
+    if (_canal != null) supabase.removeChannel(_canal!);
     _nombre.dispose();
     _descripcion.dispose();
     _precio.dispose();
@@ -54,7 +72,7 @@ class _GestionMenuState extends State<GestionMenu> {
       final data = await supabase
           .from('productos')
           .select('id, nombre, descripcion, categoria, precio, activo')
-          .inFilter('categoria', _categorias)
+          .inFilter('categoria', categoriasMenu)
           .order('categoria')
           .order('nombre');
       if (!mounted) return;
@@ -94,7 +112,7 @@ class _GestionMenuState extends State<GestionMenu> {
       _error = '';
       _mensaje = '';
     });
-    final valor = num.tryParse(_precio.text) ?? 0;
+    final valor = leerMonto(_precio.text);
     if (_nombre.text.trim().isEmpty) {
       return setState(() => _error = 'Escribe el nombre del producto');
     }
@@ -108,7 +126,7 @@ class _GestionMenuState extends State<GestionMenu> {
         'descripcion':
             _descripcion.text.trim().isEmpty ? null : _descripcion.text.trim(),
         'categoria': _categoria,
-        'precio': valor.round(),
+        'precio': valor,
         'activo': true,
       });
       if (!mounted) return;
@@ -147,7 +165,7 @@ class _GestionMenuState extends State<GestionMenu> {
       _error = '';
       _mensaje = '';
     });
-    final valor = num.tryParse(_editPrecio.text) ?? 0;
+    final valor = leerMonto(_editPrecio.text);
     if (_editNombre.text.trim().isEmpty) {
       return setState(() => _error = 'Escribe el nombre del producto');
     }
@@ -161,7 +179,7 @@ class _GestionMenuState extends State<GestionMenu> {
             ? null
             : _editDescripcion.text.trim(),
         'categoria': _editCategoria,
-        'precio': valor.round(),
+        'precio': valor,
       }).eq('id', p.id);
       if (!mounted) return;
       final nom = _editNombre.text.trim();
@@ -276,7 +294,7 @@ class _GestionMenuState extends State<GestionMenu> {
                     initialValue: _categoria,
                     decoration: const InputDecoration(labelText: 'Categoría'),
                     items: [
-                      for (final c in _categorias)
+                      for (final c in categoriasMenu)
                         DropdownMenuItem(value: c, child: Text(c)),
                     ],
                     onChanged: (v) => setState(() => _categoria = v ?? 'Arepa'),
@@ -285,6 +303,7 @@ class _GestionMenuState extends State<GestionMenu> {
                   TextField(
                     controller: _precio,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: const InputDecoration(
                         labelText: 'Precio', hintText: 'Ej: 12000'),
                   ),
@@ -304,7 +323,7 @@ class _GestionMenuState extends State<GestionMenu> {
                 child: Center(child: CircularProgressIndicator())),
 
           if (!_cargando)
-            for (final cat in _categorias) ..._seccion(cat),
+            for (final cat in categoriasMenu) ..._seccion(cat),
 
           const SizedBox(height: 10),
           Text(
@@ -357,7 +376,7 @@ class _GestionMenuState extends State<GestionMenu> {
                 initialValue: _editCategoria,
                 decoration: const InputDecoration(labelText: 'Categoría'),
                 items: [
-                  for (final c in _categorias)
+                  for (final c in categoriasMenu)
                     DropdownMenuItem(value: c, child: Text(c)),
                 ],
                 onChanged: (v) => setState(() => _editCategoria = v ?? 'Arepa'),
@@ -366,6 +385,7 @@ class _GestionMenuState extends State<GestionMenu> {
               TextField(
                 controller: _editPrecio,
                 keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: const InputDecoration(labelText: 'Precio'),
               ),
               const SizedBox(height: 10),

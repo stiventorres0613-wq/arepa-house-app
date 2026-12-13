@@ -2,23 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../consultas.dart';
 import '../models.dart';
-import '../theme.dart';
 import '../utils.dart';
-
-const _metodos = {'efectivo': 'Efectivo', 'transferencia': 'Transferencia'};
-const _items =
-    'pedido_items (id, cantidad, nota, precio_unitario, productos ( nombre ))';
-const _cobrador = 'cobrador:perfiles!pagado_por ( nombre )';
-
-String _campos(bool conPagado, bool conCobrador) {
-  return [
-    'id, mesa, estado, metodo_pago, creado_en',
-    if (conPagado) 'pagado_en',
-    if (conCobrador) _cobrador,
-    _items,
-  ].join(', ');
-}
+import 'tarjeta_pedido_pagado.dart';
 
 class HistorialPedidos extends StatefulWidget {
   const HistorialPedidos({super.key});
@@ -32,8 +19,9 @@ class _HistorialPedidosState extends State<HistorialPedidos> {
 
   List<Pedido> _pedidos = [];
   String _error = '';
+  String _mensaje = '';
   bool _cargando = true;
-  bool _sinHoraPago = false;
+  bool _ocupado = false;
   int? _expandidoId;
 
   RealtimeChannel? _canal;
@@ -66,66 +54,22 @@ class _HistorialPedidosState extends State<HistorialPedidos> {
     _espera = Timer(const Duration(milliseconds: 300), _cargar);
   }
 
-  // Límites del día elegido (hora local), en texto ISO UTC
   DateTime get _inicioDia => DateTime(_fecha.year, _fecha.month, _fecha.day);
-  DateTime get _finDia => _inicioDia.add(const Duration(days: 1));
-  String get _inicioDiaIso => _inicioDia.toUtc().toIso8601String();
-  String get _finDiaIso => _finDia.toUtc().toIso8601String();
 
   bool get _esHoy {
     final ahora = DateTime.now();
     return _inicioDia == DateTime(ahora.year, ahora.month, ahora.day);
   }
 
-  // Filtramos por creado_en (siempre tiene valor). pagado_en no se guarda al
-  // cobrar, así que filtrar por esa columna dejaría todo en 0.
-  Future<List<dynamic>> _consultar(String campos) {
-    return supabase
-        .from('pedidos')
-        .select(campos)
-        .eq('estado', 'pagado')
-        .gte('creado_en', _inicioDiaIso)
-        .lt('creado_en', _finDiaIso)
-        .order('creado_en', ascending: false);
-  }
-
   Future<void> _cargar() async {
     try {
-      bool conPagado = true;
-      bool conCobrador = true;
-      List<dynamic> data;
-      try {
-        data = await _consultar(_campos(conPagado, conCobrador));
-      } on PostgrestException catch (e) {
-        if (e.code == 'PGRST200') {
-          conCobrador = false;
-          try {
-            data = await _consultar(_campos(conPagado, conCobrador));
-          } on PostgrestException catch (e2) {
-            if (e2.code == '42703' ||
-                (e2.message.contains('pagado_en'))) {
-              conPagado = false;
-              _sinHoraPago = true;
-              data = await _consultar(_campos(conPagado, conCobrador));
-            } else {
-              rethrow;
-            }
-          }
-        } else if (e.code == '42703' || e.message.contains('pagado_en')) {
-          conPagado = false;
-          _sinHoraPago = true;
-          data = await _consultar(_campos(conPagado, conCobrador));
-        } else {
-          rethrow;
-        }
-      }
+      final fin = DateTime(_fecha.year, _fecha.month, _fecha.day + 1);
+      final pedidos = await traerPedidosPagados(_inicioDia, fin);
       if (!mounted) return;
       setState(() {
         _error = '';
         _cargando = false;
-        _pedidos = data
-            .map((e) => Pedido.fromMap(Map<String, dynamic>.from(e)))
-            .toList();
+        _pedidos = pedidos.reversed.toList(); // el más reciente primero
       });
     } catch (e) {
       if (!mounted) return;
@@ -152,6 +96,93 @@ class _HistorialPedidosState extends State<HistorialPedidos> {
       });
       _cargar();
     }
+  }
+
+  Future<bool> _confirmar(String texto) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(texto),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('No')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Sí')),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  // Corrige un pago mal registrado: cambia el método o lo deshace.
+  Future<void> _corregir(Pedido p, Map<String, dynamic> cambios,
+      String pregunta, String hecho) async {
+    if (!await _confirmar(pregunta)) return;
+    setState(() {
+      _ocupado = true;
+      _error = '';
+      _mensaje = '';
+    });
+    try {
+      await actualizarPedido(p.id, cambios, siEstaEn: ['pagado']);
+      if (!mounted) return;
+      setState(() {
+        _ocupado = false;
+        _mensaje = hecho;
+        _expandidoId = null;
+      });
+      _cargar();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _ocupado = false;
+        _error = (e is PostgrestException && e.code == '42501')
+            ? 'La base de datos no permite corregir este pago con tu usuario.'
+            : 'No se pudo corregir el pago. Intenta de nuevo.';
+      });
+    }
+  }
+
+  Widget _acciones(Pedido p) {
+    final otro = p.metodoPago == 'efectivo' ? 'transferencia' : 'efectivo';
+    final nombreOtro = metodosPago[otro]!;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        OutlinedButton(
+          onPressed: _ocupado
+              ? null
+              : () => _corregir(
+                    p,
+                    {'metodo_pago': otro},
+                    '¿Cambiar el pago de la mesa ${p.mesa} (${formatoPesos(p.total)}) a $nombreOtro?',
+                    'Pago de la mesa ${p.mesa} cambiado a $nombreOtro',
+                  ),
+          child: Text('Fue $nombreOtro'),
+        ),
+        OutlinedButton(
+          style: OutlinedButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error),
+          onPressed: _ocupado
+              ? null
+              : () => _corregir(
+                    p,
+                    {
+                      'estado': 'entregado',
+                      'metodo_pago': null,
+                      'pagado_en': null,
+                      'pagado_por': null,
+                    },
+                    '¿Deshacer el cobro de la mesa ${p.mesa}? El pedido vuelve a "Abiertos" y sale de la caja.',
+                    'Cobro de la mesa ${p.mesa} deshecho: el pedido volvió a Abiertos',
+                  ),
+          child: const Text('Deshacer cobro'),
+        ),
+      ],
+    );
   }
 
   num get _totalGeneral => _pedidos.fold<num>(0, (s, p) => s + p.total);
@@ -190,6 +221,10 @@ class _HistorialPedidosState extends State<HistorialPedidos> {
 
           if (_error.isNotEmpty)
             Text(_error, style: TextStyle(color: scheme.error)),
+          if (_mensaje.isNotEmpty)
+            Text(_mensaje,
+                style: const TextStyle(
+                    color: Color(0xFF2E7D32), fontWeight: FontWeight.w600)),
           if (_cargando)
             const Padding(
               padding: EdgeInsets.all(24),
@@ -206,109 +241,14 @@ class _HistorialPedidosState extends State<HistorialPedidos> {
                   style: const TextStyle(
                       fontWeight: FontWeight.bold, fontSize: 16)),
             ),
-          for (final p in _pedidos) _fila(p),
-          if (_sinHoraPago && _pedidos.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                '* Se muestra la hora de creación porque la hora exacta del pago no está disponible.',
-                style: TextStyle(fontSize: 12, color: scheme.outline),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _fila(Pedido p) {
-    final abierto = _expandidoId == p.id;
-    final resumen = p.items
-        .map((i) => '${i.cantidad} ${i.productoNombre ?? 'Producto'}')
-        .join(', ');
-    return Card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            onTap: () =>
-                setState(() => _expandidoId = abierto ? null : p.id),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text('Mesa ${p.mesa}',
-                            style: const TextStyle(
-                                fontWeight: FontWeight.bold, fontSize: 16)),
-                      ),
-                      Text(fechaHoraCorta(p.fechaRef),
-                          style: const TextStyle(
-                              fontSize: 12, color: Colors.white70)),
-                      const SizedBox(width: 8),
-                      Text(formatoPesos(p.total),
-                          style:
-                              const TextStyle(fontWeight: FontWeight.w700)),
-                      const SizedBox(width: 6),
-                      Icon(abierto ? Icons.expand_less : Icons.expand_more),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: colorEstado(p.metodoPago)),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(_metodos[p.metodoPago] ?? p.metodoPago ?? 'Sin método',
-                          style: const TextStyle(fontSize: 12)),
-                      if (!abierto) ...[
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(resumen,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 12, color: Colors.white70)),
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (abierto)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Divider(),
-                  Text(
-                    'Pedido #${p.id} · ${fechaHoraCorta(p.fechaRef)}'
-                    '${p.cobradorNombre != null ? ' · Cobró: ${p.cobradorNombre}' : ''}',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
-                  ),
-                  const SizedBox(height: 6),
-                  for (final i in p.items)
-                    Text(
-                      '${i.cantidad} × ${i.productoNombre ?? 'Producto no disponible'}'
-                      '${i.nota != null && i.nota!.isNotEmpty ? ' — ${i.nota}' : ''}',
-                    ),
-                  const SizedBox(height: 6),
-                  Text(formatoPesos(p.total),
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 16)),
-                ],
-              ),
+          for (final p in _pedidos)
+            TarjetaPedidoPagado(
+              pedido: p,
+              conDia: true,
+              abierto: _expandidoId == p.id,
+              onTap: () => setState(
+                  () => _expandidoId = _expandidoId == p.id ? null : p.id),
+              acciones: _acciones(p),
             ),
         ],
       ),
