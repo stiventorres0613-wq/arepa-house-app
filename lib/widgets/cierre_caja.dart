@@ -376,11 +376,19 @@ class _CierreCajaState extends State<CierreCaja> {
     setState(() => _guardandoAhorro = true);
     try {
       // Un retiro se guarda como un movimiento negativo en "ahorros"
-      await supabase.from('ahorros').insert({'monto': -valor});
+      final fila = await supabase
+          .from('ahorros')
+          .insert({'monto': -valor})
+          .select('id, monto, creado_en')
+          .single();
       if (!mounted) return;
+      // Se resta del saldo de May en el momento, sin esperar a recargar
       setState(() {
         _guardandoAhorro = false;
-        _mensaje = 'Se sacaron ${formatoPesos(valor)} de May';
+        _totalMay -= valor;
+        _ahorros.insert(0, Ahorro.fromMap(fila));
+        _mensaje =
+            'Se sacaron ${formatoPesos(valor)} de May. Quedan ${formatoPesos(_totalMay)}';
       });
       _cargar();
     } catch (e) {
@@ -957,6 +965,12 @@ class _DialogoSacarState extends State<_DialogoSacar> {
   String _error = '';
 
   @override
+  void initState() {
+    super.initState();
+    _monto.addListener(() => setState(() {}));
+  }
+
+  @override
   void dispose() {
     _monto.dispose();
     super.dispose();
@@ -976,6 +990,8 @@ class _DialogoSacarState extends State<_DialogoSacar> {
 
   @override
   Widget build(BuildContext context) {
+    final escrito = (num.tryParse(_monto.text.trim()) ?? 0).round();
+    final quedaria = widget.disponible - escrito;
     return AlertDialog(
       title: const Text('Sacar dinero de May'),
       content: Column(
@@ -983,6 +999,19 @@ class _DialogoSacarState extends State<_DialogoSacar> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('Disponible: ${formatoPesos(widget.disponible)}'),
+          if (escrito > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Quedaría en May: ${formatoPesos(quedaria)}',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: quedaria < 0
+                      ? Theme.of(context).colorScheme.error
+                      : null,
+                ),
+              ),
+            ),
           const SizedBox(height: 12),
           TextField(
             controller: _monto,
