@@ -99,22 +99,12 @@ end $$;
 
 commit;
 
--- Comprobación: deben salir 4 filas con "ok".
-select 'columnas de pago' as que,
-       case when count(*) = 2 then 'ok' else 'FALTA' end as estado
-  from information_schema.columns
- where table_schema = 'public' and table_name = 'pedidos'
-   and column_name in ('pagado_en', 'pagado_por')
-union all
-select 'vigilante de pago',
-       case when count(*) = 1 then 'ok' else 'FALTA' end
-  from pg_trigger where tgname = 'pedidos_marcar_pago'
-union all
-select 'suma de caja',
-       case when count(*) = 1 then 'ok' else 'FALTA' end
-  from pg_proc where proname = 'resumen_caja'
-union all
-select 'menú en vivo',
-       case when count(*) = 1 then 'ok' else 'FALTA' end
-  from pg_publication_tables
- where pubname = 'supabase_realtime' and tablename = 'productos';
+-- Comprobación: debe salir una fila con las 4 columnas en true.
+select
+  (select count(*) from information_schema.columns
+    where table_schema = 'public' and table_name = 'pedidos'
+      and column_name in ('pagado_en', 'pagado_por')) = 2  as columnas_de_pago,
+  exists (select 1 from pg_trigger where tgname = 'pedidos_marcar_pago') as vigilante_de_pago,
+  exists (select 1 from pg_proc where proname = 'resumen_caja')         as suma_de_caja,
+  exists (select 1 from pg_publication_tables
+           where pubname = 'supabase_realtime' and tablename = 'productos') as menu_en_vivo;
